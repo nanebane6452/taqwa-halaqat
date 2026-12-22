@@ -2,3 +2,8 @@ node_modules/
 *.log
 .DS_Store
 scripts/raw_sheet.json
+android-twa/build/
+android-twa/libs/
+*.keystore
+*.jks
+*.apk
