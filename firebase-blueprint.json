@@ -96,8 +96,8 @@
       "properties": {
         "id": { "type": "string", "maxLength": 100 },
         "termId": { "type": "string", "maxLength": 80 },
-        "halaqaId": { "type": "string", "maxLength": 80 },
-        "studentId": { "type": "string", "maxLength": 80 },
+        "halaqaId": { "type": "string", "maxLength": 120 },
+        "studentId": { "type": "string", "maxLength": 160 },
         "studentName": { "type": "string", "maxLength": 120 },
         "type": { "type": "string", "maxLength": 30 },
         "shieldIndex": { "type": "integer" },
@@ -109,7 +109,7 @@
         "createdBy": { "type": "string", "maxLength": 160 },
         "createdByEmail": { "type": "string", "maxLength": 160 }
       },
-      "required": ["id", "termId", "halaqaId", "studentId", "type", "reversed", "createdAt"]
+      "required": ["id", "termId", "halaqaId", "studentId", "type", "deducted", "reversed", "createdAt"]
     },
     "Warehouse": {
       "title": "Warehouse",

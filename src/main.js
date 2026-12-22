@@ -547,7 +547,8 @@ function attachTermListeners() {
     // Ensure valid activeHalaqaId
     const accessible = getAccessibleHalaqas();
     if (!ui.activeHalaqaId || !accessible.some(h => h.id === ui.activeHalaqaId)) {
-      ui.activeHalaqaId = accessible[0]?.id || '';
+      const preferred = (state.member?.halaqaIds || []).find(id => accessible.some(h => h.id === id));
+      ui.activeHalaqaId = preferred || accessible[0]?.id || '';
     }
     if (!ui.activeHalaqaId && ui.mode === 'teacher') {
       if (state.member.isAdmin) ui.mode = 'admin';
@@ -735,12 +736,25 @@ checkRedirectResult()
     showAuthError(formatAuthErrMsg(err), true);
   });
 
+function clearUserState() {
+  state.user = null;
+  state.member = null;
+  state.emailKey = '';
+  state.meta = null;
+  state.members = [];
+  state.halaqas = [];
+  state.students = [];
+  state.sessions = [];
+  state.ledger = [];
+  state.warehouse = null;
+  ui.activeHalaqaId = '';
+  ui.adminSelectedStudentId = '';
+}
+
 onAuthStateChanged(auth, async (user) => {
   if (!user) {
     detachListeners();
-    state.user = null;
-    state.member = null;
-    state.emailKey = '';
+    clearUserState();
     authResetUi();
     if (window.self !== window.top) {
       els.openInBrowserLink.href = window.location.href;
@@ -816,6 +830,7 @@ els.googleRedirectBtn.addEventListener('click', async () => {
 
 const doSignOut = async () => {
   detachListeners();
+  clearUserState();
   els.authErrorText.classList.add('hidden');
   await signOut(auth);
   authResetUi();
@@ -1599,11 +1614,21 @@ function renderHalaqaRoster() {
 }
 
 els.rosterSortAlphaBtn.addEventListener('click', async () => {
-  await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'alpha' }, { merge: true });
+  try {
+    await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'alpha' }, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `halaqas/${ui.activeHalaqaId}`);
+    showToast('تعذر حفظ التعديل', true);
+  }
 });
 els.rosterSortCustomBtn.addEventListener('click', async () => {
   const orderedIds = getOrderedStudentsForHalaqa(ui.activeHalaqaId).map(s => s.id);
-  await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'custom', studentOrder: orderedIds }, { merge: true });
+  try {
+    await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'custom', studentOrder: orderedIds }, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `halaqas/${ui.activeHalaqaId}`);
+    showToast('تعذر حفظ التعديل', true);
+  }
 });
 els.halaqaStudentFilter.addEventListener('input', (e) => { ui.rosterFilter = e.target.value; renderHalaqaRoster(); });
 els.halaqaRosterList.addEventListener('click', async (e) => {
@@ -1614,7 +1639,12 @@ els.halaqaRosterList.addEventListener('click', async (e) => {
     const swapPos = mv.dataset.mvDir === 'up' ? pos - 1 : pos + 1;
     if (pos < 0 || swapPos < 0 || swapPos >= ids.length) return;
     [ids[pos], ids[swapPos]] = [ids[swapPos], ids[pos]];
-    await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'custom', studentOrder: ids }, { merge: true });
+    try {
+      await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'custom', studentOrder: ids }, { merge: true });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `halaqas/${ui.activeHalaqaId}`);
+      showToast('تعذر حفظ التعديل', true);
+    }
     return;
   }
   const ed = e.target.closest('[data-edit-sid]');
@@ -1623,8 +1653,13 @@ els.halaqaRosterList.addEventListener('click', async (e) => {
 els.archivedStudentsList.addEventListener('click', async (e) => {
   const b = e.target.closest('[data-restore-sid]');
   if (!b) return;
-  await setDoc(doc(db, 'students', b.dataset.restoreSid), { archived: false, updatedAt: new Date().toISOString() }, { merge: true });
-  showToast('تمت استعادة الطالب للقائمة ✓');
+  try {
+    await setDoc(doc(db, 'students', b.dataset.restoreSid), { archived: false, updatedAt: new Date().toISOString() }, { merge: true });
+    showToast('تمت استعادة الطالب للقائمة ✓');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `students/${b.dataset.restoreSid}`);
+    showToast('تعذر حفظ التعديل', true);
+  }
 });
 
 function renderHalaqaShields() {
@@ -2038,7 +2073,10 @@ $('invDialogCancelBtn').addEventListener('click', () => $('invDialog').close());
 $('invDialogSaveBtn').addEventListener('click', async () => {
   const t = ui.invTarget;
   const num = parseInt($('invAmountInput').value, 10);
-  if (!Number.isFinite(num) || num < 0) { $('invDialogError').textContent = 'أدخل رقماً صحيحاً.'; return; }
+  if (!Number.isFinite(num) || num < 0 || num > 100000) {
+    $('invDialogError').textContent = 'أدخل رقماً صحيحاً بين 0 و 100000.';
+    return;
+  }
   const wRef = doc(db, 'warehouse', state.termId);
   const emptyCards = { prayer: 0, quran: 0, knowledge: 0, excellence: 0, horsemanship: 0, gold: 0, dalil: 0, red: 0 };
   const emptyShields = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 };
@@ -2053,14 +2091,24 @@ $('invDialogSaveBtn').addEventListener('click', async () => {
   const nowIso = new Date().toISOString();
   try {
     if (t.op === 'batch') {
+      if ((wh.batches || []).length >= 500) {
+        $('invDialogError').textContent = 'تم الوصول للحد الأقصى لسجل الدفعات (500). ابدأ دورة جديدة لتفريغ السجل.';
+        return;
+      }
       const batchObj = { at: nowIso, by: state.emailKey, cards: t.kind === 'card' ? { [t.key]: num } : {}, shields: t.kind === 'shield' ? { [t.key]: num } : {} };
       const updateFields = { batches: [...(wh.batches || []), batchObj], updatedAt: nowIso, updatedBy: state.emailKey };
       await setDoc(wRef, state.warehouse ? updateFields : { ...wh, ...updateFields }, { merge: true });
     } else {
       const delta = num - t.curVal;
+      const curAdj = t.kind === 'card' ? wh.cardAdjustments?.[t.key] : wh.shieldAdjustments?.[t.key];
+      const nextAdj = (Number(curAdj) || 0) + delta;
+      if (nextAdj < -100000 || nextAdj > 100000) {
+        $('invDialogError').textContent = 'قيمة التسوية خارج الحد المسموح (-100000 إلى 100000).';
+        return;
+      }
       const updateFields = t.kind === 'card'
-        ? { cardAdjustments: { ...(wh.cardAdjustments || {}), [t.key]: (Number(wh.cardAdjustments?.[t.key]) || 0) + delta }, updatedAt: nowIso, updatedBy: state.emailKey }
-        : { shieldAdjustments: { ...(wh.shieldAdjustments || {}), [t.key]: (Number(wh.shieldAdjustments?.[t.key]) || 0) + delta }, updatedAt: nowIso, updatedBy: state.emailKey };
+        ? { cardAdjustments: { ...(wh.cardAdjustments || {}), [t.key]: nextAdj }, updatedAt: nowIso, updatedBy: state.emailKey }
+        : { shieldAdjustments: { ...(wh.shieldAdjustments || {}), [t.key]: nextAdj }, updatedAt: nowIso, updatedBy: state.emailKey };
       await setDoc(wRef, state.warehouse ? updateFields : { ...wh, ...updateFields }, { merge: true });
     }
     $('invDialog').close();
@@ -2241,12 +2289,15 @@ $('hFormSaveBtn').addEventListener('click', async () => {
 function openMemberDialog(emailKey = null) {
   ui.editingMemberEmail = emailKey;
   const existing = emailKey ? state.members.find(m => (m.emailKey || m.email) === emailKey) : null;
+  const isBoot = emailKey === BOOTSTRAP_MANAGER_EMAIL;
   $('mFormEmail').value = existing?.email || '';
   $('mFormEmail').disabled = Boolean(existing);
   $('mFormName').value = existing?.displayName || '';
-  $('mFormIsMgr').checked = Boolean(existing?.isManager);
-  $('mFormIsAdm').checked = Boolean(existing?.isAdmin);
-  $('mFormDeleteBtn').classList.toggle('hidden', !existing || emailKey === BOOTSTRAP_MANAGER_EMAIL);
+  $('mFormIsMgr').checked = isBoot ? true : Boolean(existing?.isManager);
+  $('mFormIsAdm').checked = isBoot ? true : Boolean(existing?.isAdmin);
+  $('mFormIsMgr').disabled = isBoot;
+  $('mFormIsAdm').disabled = isBoot;
+  $('mFormDeleteBtn').classList.toggle('hidden', !existing || isBoot);
   $('mFormError').textContent = '';
   const selected = new Set(existing?.halaqaIds || []);
   $('mFormHalaqasList').innerHTML = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(h => {
@@ -2262,14 +2313,19 @@ els.mgrMembersList.addEventListener('click', (e) => {
 $('memberFormCloseBtn').addEventListener('click', () => $('memberFormDialog').close());
 $('mFormSaveBtn').addEventListener('click', async () => {
   const email = emailToKey($('mFormEmail').value);
-  if (!email || !email.includes('@')) { $('mFormError').textContent = 'أدخل إيميل جوجل صحيحاً.'; return; }
+  const emailRe = /^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$/;
+  if (!email || email.length > 160 || !emailRe.test(email)) {
+    $('mFormError').textContent = 'أدخل إيميل جوجل صحيحاً.';
+    return;
+  }
+  const isBoot = email === BOOTSTRAP_MANAGER_EMAIL;
   const halaqaIds = Array.from($('mFormHalaqasList').querySelectorAll('[data-m-hid]:checked')).map(el => el.dataset.mHid);
   try {
     await setDoc(doc(db, 'members', email), {
       email,
-      displayName: $('mFormName').value.trim() || email,
-      isManager: $('mFormIsMgr').checked,
-      isAdmin: $('mFormIsAdm').checked,
+      displayName: ($('mFormName').value.trim() || email).slice(0, 120),
+      isManager: isBoot ? true : $('mFormIsMgr').checked,
+      isAdmin: isBoot ? true : $('mFormIsAdm').checked,
       halaqaIds,
       updatedAt: new Date().toISOString()
     });
@@ -2378,9 +2434,8 @@ els.mgrResetConfirmBtn.addEventListener('click', async () => {
       await batch.commit();
     }
 
-    // Phase 3: migrate member halaqaIds to new term full doc IDs
-    const memberBatch = writeBatch(db);
-    let memUpdates = 0;
+    // Phase 3: migrate member halaqaIds to new term full doc IDs (chunked <=350 ops)
+    const memOps = [];
     state.members.forEach(m => {
       const oldList = m.halaqaIds || [];
       const mapped = [];
@@ -2391,13 +2446,19 @@ els.mgrResetConfirmBtn.addEventListener('click', async () => {
       });
       if (JSON.stringify(mapped) !== JSON.stringify(oldList)) {
         const emailKey = m.emailKey || emailToKey(m.email);
-        memberBatch.set(doc(db, 'members', emailKey), { halaqaIds: mapped, updatedAt: nowIso }, { merge: true });
-        memUpdates++;
+        memOps.push({ ref: doc(db, 'members', emailKey), data: { halaqaIds: mapped, updatedAt: nowIso } });
       }
     });
-    if (memUpdates > 0) await memberBatch.commit();
+    for (let i = 0; i < memOps.length; i += 350) {
+      const memberBatch = writeBatch(db);
+      memOps.slice(i, i + 350).forEach(op => memberBatch.set(op.ref, op.data, { merge: true }));
+      await memberBatch.commit();
+    }
 
-    // Phase 4: switch global activeTermId last
+    // Phase 4: deactivate previous term and switch global activeTermId last
+    if (oldTermId && oldTermId !== newTermId) {
+      await setDoc(doc(db, 'terms', oldTermId), { active: false }, { merge: true });
+    }
     await setDoc(doc(db, 'meta', 'config'), { activeTermId: newTermId, activeTermName: newName, updatedAt: nowIso }, { merge: true });
     els.mgrResetConfirmRow.classList.add('hidden');
     els.mgrResetInitBtn.classList.remove('hidden');
@@ -2497,9 +2558,14 @@ $('archiveStudentCancelBtn').addEventListener('click', () => {
 $('archiveStudentConfirmBtn').addEventListener('click', async () => {
   const s = state.students.find(x => x.id === ui.editingStudentId);
   if (!s) return;
-  await setDoc(doc(db, 'students', s.id), { archived: true, updatedAt: new Date().toISOString() }, { merge: true });
-  $('editStudentDialog').close();
-  showToast(`تمت أرشفة «${s.name}» مع حفظ تاريخه`);
+  try {
+    await setDoc(doc(db, 'students', s.id), { archived: true, updatedAt: new Date().toISOString() }, { merge: true });
+    $('editStudentDialog').close();
+    showToast(`تمت أرشفة «${s.name}» مع حفظ تاريخه`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `students/${s.id}`);
+    showToast('تعذر حفظ التعديل', true);
+  }
 });
 
 // ==================== ADD STUDENT (+3 Invited Gold Optional) ====================
