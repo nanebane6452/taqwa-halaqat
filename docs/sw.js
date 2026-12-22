@@ -1,4 +1,4 @@
-const CACHE_NAME = 'taqwa-halaqat-v4';
+const CACHE_NAME = 'taqwa-halaqat-v5';
 const APP_SHELL = ['./', './index.html', './styles.css', './app.bundle.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
 
 self.addEventListener('install', (event) => {
@@ -20,6 +20,7 @@ self.addEventListener('fetch', (event) => {
   if (req.method !== 'GET') return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname.endsWith('.apk') || url.pathname.includes('/download/')) return;
 
   // Network-first for HTML/JS/CSS with instant cache fallback for offline mosque use
   event.respondWith(

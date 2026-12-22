@@ -7,3 +7,4 @@ android-twa/libs/
 *.keystore
 *.jks
 *.apk
+!docs/download/taqwa-halaqat.apk
