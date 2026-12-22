@@ -8,7 +8,7 @@ rules_version = '2';
 //   /students/{studentId} -> id: string==studentId<=160, termId: string<=80 (immutable), halaqaId: string<=120 (must exist in /halaqas with matching termId), name: string<=120, baseShieldIndex: int 0..6, baseline?: non-neg int card pool map (<=8 keys, 0..999), checkpoint?: null | {shieldIndex, pool, frozenSessions<=200, at}, archived: bool, updatedAt?: ISO string
 //   /sessions/{sessionId} -> termId: string<=80 (immutable), halaqaId: string<=120 (immutable, matches termId), weekIso: YYYY-MM-DD (immutable, sessionId==halaqaId+'__'+weekIso), status: 'draft'|'submitted', submittedAt?: ISO string, updatedAt?: ISO string, updatedBy?: string<=160, updatedByEmail?: email==caller, records?: map<=100
 //     NOTE: Per-student scoring records stay in a single bounded map (<=100) for offline-first single-doc merge writes and zero composite indexes; CEL cannot iterate arbitrary map keys (future scale migration: /sessions/{sessionId}/records/{studentId}).
-//   /ledger/{entryId} -> id: string==entryId<=100, termId: string<=80, halaqaId: string<=120 (must match halaqa.termId), studentId: string<=160 (must exist with matching halaqaId & termId), studentName?: string<=120, type: 'shield_redeem'|'card_swap', shieldIndex?: int 0..6 (1..6 required on shield_redeem), shieldName?: string<=80 (required on shield_redeem), deducted?: non-neg int pool map, added?: non-neg int pool map (all-zero/absent on shield_redeem), reversed: bool (false on create; only false->true on update), createdAt: ISO string, createdBy?: string<=160, createdByEmail?: email==caller
+//   /ledger/{entryId} -> id: string==entryId<=100, termId: string<=80, halaqaId: string<=120 (must match halaqa.termId), studentId: string<=160 (must exist with matching halaqaId & termId), studentName?: string<=120, type: 'shield_redeem'|'card_swap', shieldIndex?: int 0..6 (1..6 required on shield_redeem), shieldName?: string<=80 (required on shield_redeem), deducted: non-neg int pool map (non-zero; dalil/red==0 on shield_redeem), added?: non-neg int pool map (all-zero/absent on shield_redeem; non-zero on card_swap), reversed: bool (false on create; only false->true on update), createdAt: ISO string, createdBy?: string<=160, createdByEmail: caller email
 //   /warehouse/{termId} -> termId: string==termId<=80 (immutable, must exist in /terms on create), initialCards/initialShields: non-neg int maps (immutable on update), cardAdjustments/shieldAdjustments: signed int maps (-100000..100000), batches: list<=500, updatedAt?: ISO string, updatedBy?: email==caller
 //     NOTE: batches list is bounded to <=500 entries (Admin/Manager only; future scale migration: /warehouse/{termId}/batches/{batchId}).
 //
@@ -20,13 +20,13 @@ rules_version = '2';
 //   /halaqas/{halaqaId} -> get: admin/manager or assigned teacher (exact full doc ID in halaqaIds); list: admin/manager; create: manager; update: manager or assigned teacher (sortMode/studentOrder only); delete: denied
 //   /students/{studentId} -> get/list: admin/manager or assigned teacher (exact full halaqaId match); create: admin/manager or assigned teacher (own halaqaId, matching termId); update: admin/manager (transfer within same term) or assigned teacher (own halaqaId, id/termId/halaqaId immutable); delete: denied
 //   /sessions/{sessionId} -> get/list: admin/manager or assigned teacher (exact full halaqaId match); create/update: admin/manager or assigned teacher (own halaqaId, termId/halaqaId/weekIso immutable, updatedByEmail==caller except bootstrap seed); delete: denied
-//   /ledger/{entryId} -> get/list: admin/manager or assigned teacher (exact full halaqaId match); create: admin/manager (shield_redeem/card_swap) or assigned teacher (shield_redeem in own halaqaId only, added all-zero, matching student & term, createdByEmail==caller); update: admin/manager or assigned teacher (shield_redeem in own halaqaId only, ONLY reversed false->true); delete: denied
+//   /ledger/{entryId} -> get/list: admin/manager or assigned teacher (exact full halaqaId match); create: admin/manager (shield_redeem/card_swap) or assigned teacher (shield_redeem in own halaqaId only, non-zero deducted with dalil/red==0, added all-zero, matching student & term, createdByEmail==caller); update: admin/manager or assigned teacher (shield_redeem in own halaqaId only, ONLY reversed false->true); delete: denied
 //   /warehouse/{termId} -> get/list/create/update: admin/manager (initialCards/initialShields immutable on update, updatedBy==caller); delete: denied
 
 service cloud.firestore {
   match /databases/{database}/documents {
 
-    // ===== Auth & Role Helpers =====
+    // ===== Flat Auth & Role Helpers (minimal call depth for CEL 1000-expr budget) =====
     function isSignedIn() {
       return request.auth != null
         && request.auth.token.email is string
@@ -38,44 +38,52 @@ service cloud.firestore {
     }
 
     function isBootstrapManager() {
-      return isSignedIn() && myEmail() == 'target6452@gmail.com';
-    }
-
-    function memberPath() {
-      return /databases/$(database)/documents/members/$(myEmail());
+      return isSignedIn() && request.auth.token.email.lower() == 'target6452@gmail.com';
     }
 
     function isMember() {
-      return isSignedIn() && exists(memberPath());
-    }
-
-    function memberData() {
-      return get(memberPath()).data;
+      return isSignedIn()
+        && exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()));
     }
 
     // Multi-manager/multi-admin RBAC backed by manager-controlled /members allowlist
     // as explicitly requested for mosque leadership delegation.
     function isManager() {
-      return isBootstrapManager()
-        || (isMember() && memberData().get('isManager', false) == true);
+      return isSignedIn() && (
+        request.auth.token.email.lower() == 'target6452@gmail.com'
+        || (exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()))
+            && get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.get('isManager', false) == true)
+      );
     }
 
     function isAdmin() {
-      return isManager()
-        || (isMember() && memberData().get('isAdmin', false) == true);
+      return isSignedIn() && (
+        request.auth.token.email.lower() == 'target6452@gmail.com'
+        || (exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()))
+            && (get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.get('isManager', false) == true
+                || get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.get('isAdmin', false) == true))
+      );
     }
 
     // Exact full active-term halaqa document ID membership ('{termId}__{slug}').
-    // Avoids split() so Firestore's query analyzer validates teacher 'in' queries
-    // and eliminates cross-term slug access.
     function isHalaqaAllowed(halaqaId) {
-      return isMember()
+      return isSignedIn()
         && halaqaId is string
-        && halaqaId in memberData().get('halaqaIds', []);
+        && exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()))
+        && halaqaId in get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.get('halaqaIds', []);
     }
 
     function canReadHalaqaData(halaqaId) {
-      return isAdmin() || isHalaqaAllowed(halaqaId);
+      return isSignedIn() && (
+        request.auth.token.email.lower() == 'target6452@gmail.com'
+        || (exists(/databases/$(database)/documents/members/$(request.auth.token.email.lower()))
+            && (
+              get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.get('isManager', false) == true
+              || get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.get('isAdmin', false) == true
+              || (halaqaId is string
+                  && halaqaId in get(/databases/$(database)/documents/members/$(request.auth.token.email.lower())).data.get('halaqaIds', []))
+            ))
+      );
     }
 
     function termExists(termId) {
@@ -90,6 +98,7 @@ service cloud.firestore {
         && halaqaId.size() > 0
         && halaqaId.size() <= 120
         && termId is string
+        && existsAfter(/databases/$(database)/documents/halaqas/$(halaqaId))
         && getAfter(/databases/$(database)/documents/halaqas/$(halaqaId)).data.termId == termId;
     }
 
@@ -102,7 +111,7 @@ service cloud.firestore {
         && get(/databases/$(database)/documents/students/$(studentId)).data.termId == termId;
     }
 
-    // ===== Primitive & Schema Helpers =====
+    // ===== Lean Primitive & Schema Helpers =====
     function areImmutableFieldsUnchanged(fields) {
       return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
     }
@@ -141,57 +150,36 @@ service cloud.firestore {
       return val is int && val >= 0 && val <= 6;
     }
 
-    function isValidCardInt(m, key, minVal, maxVal) {
-      return !(key in m) || (m[key] is int && m[key] >= minVal && m[key] <= maxVal);
+    function inIntRange(v, lo, hi) {
+      return v is int && v >= lo && v <= hi;
     }
 
-    function isValidNonNegPool(m) {
+    function isValidCardMap(m, lo, hi) {
       return m is map
         && m.keys().hasOnly(['prayer', 'quran', 'knowledge', 'excellence', 'horsemanship', 'gold', 'dalil', 'red'])
-        && isValidCardInt(m, 'prayer', 0, 999)
-        && isValidCardInt(m, 'quran', 0, 999)
-        && isValidCardInt(m, 'knowledge', 0, 999)
-        && isValidCardInt(m, 'excellence', 0, 999)
-        && isValidCardInt(m, 'horsemanship', 0, 999)
-        && isValidCardInt(m, 'gold', 0, 999)
-        && isValidCardInt(m, 'dalil', 0, 999)
-        && isValidCardInt(m, 'red', 0, 999);
+        && inIntRange(m.get('prayer', 0), lo, hi)
+        && inIntRange(m.get('quran', 0), lo, hi)
+        && inIntRange(m.get('knowledge', 0), lo, hi)
+        && inIntRange(m.get('excellence', 0), lo, hi)
+        && inIntRange(m.get('horsemanship', 0), lo, hi)
+        && inIntRange(m.get('gold', 0), lo, hi)
+        && inIntRange(m.get('dalil', 0), lo, hi)
+        && inIntRange(m.get('red', 0), lo, hi);
+    }
+
+    function isValidShieldMap(m, lo, hi) {
+      return m is map
+        && m.keys().hasOnly(['1', '2', '3', '4', '5', '6'])
+        && inIntRange(m.get('1', 0), lo, hi)
+        && inIntRange(m.get('2', 0), lo, hi)
+        && inIntRange(m.get('3', 0), lo, hi)
+        && inIntRange(m.get('4', 0), lo, hi)
+        && inIntRange(m.get('5', 0), lo, hi)
+        && inIntRange(m.get('6', 0), lo, hi);
     }
 
     function isAllZeroPool(m) {
-      return m is map
-        && m.get('prayer', 0) == 0
-        && m.get('quran', 0) == 0
-        && m.get('knowledge', 0) == 0
-        && m.get('excellence', 0) == 0
-        && m.get('horsemanship', 0) == 0
-        && m.get('gold', 0) == 0
-        && m.get('dalil', 0) == 0
-        && m.get('red', 0) == 0;
-    }
-
-    function isValidWarehouseCardMap(m, minVal) {
-      return m is map
-        && m.keys().hasOnly(['prayer', 'quran', 'knowledge', 'excellence', 'horsemanship', 'gold', 'dalil', 'red'])
-        && isValidCardInt(m, 'prayer', minVal, 100000)
-        && isValidCardInt(m, 'quran', minVal, 100000)
-        && isValidCardInt(m, 'knowledge', minVal, 100000)
-        && isValidCardInt(m, 'excellence', minVal, 100000)
-        && isValidCardInt(m, 'horsemanship', minVal, 100000)
-        && isValidCardInt(m, 'gold', minVal, 100000)
-        && isValidCardInt(m, 'dalil', minVal, 100000)
-        && isValidCardInt(m, 'red', minVal, 100000);
-    }
-
-    function isValidWarehouseShieldMap(m, minVal) {
-      return m is map
-        && m.keys().hasOnly(['1', '2', '3', '4', '5', '6'])
-        && isValidCardInt(m, '1', minVal, 100000)
-        && isValidCardInt(m, '2', minVal, 100000)
-        && isValidCardInt(m, '3', minVal, 100000)
-        && isValidCardInt(m, '4', minVal, 100000)
-        && isValidCardInt(m, '5', minVal, 100000)
-        && isValidCardInt(m, '6', minVal, 100000);
+      return m is map && m.values().toSet().hasOnly([0]);
     }
 
     function isValidCheckpoint(cp) {
@@ -201,7 +189,7 @@ service cloud.firestore {
           && cp.keys().hasAll(['shieldIndex', 'pool', 'frozenSessions', 'at'])
           && cp.keys().hasOnly(['shieldIndex', 'pool', 'frozenSessions', 'at'])
           && isValidShieldIndex(cp.shieldIndex)
-          && isValidNonNegPool(cp.pool)
+          && isValidCardMap(cp.pool, 0, 999)
           && cp.frozenSessions is map
           && cp.frozenSessions.size() <= 200
           && isValidIso(cp.at)
@@ -262,7 +250,7 @@ service cloud.firestore {
         && isValidStr(data.halaqaId, 1, 120)
         && isValidStr(data.name, 1, 120)
         && isValidShieldIndex(data.baseShieldIndex)
-        && (!('baseline' in data) || isValidNonNegPool(data.baseline))
+        && (!('baseline' in data) || isValidCardMap(data.baseline, 0, 999))
         && (!('checkpoint' in data) || isValidCheckpoint(data.checkpoint))
         && data.archived is bool
         && isValidOptIso(data, 'updatedAt');
@@ -282,33 +270,30 @@ service cloud.firestore {
         && (!('records' in data) || (data.records is map && data.records.size() <= 100));
     }
 
-    function isValidLedgerEntry(data) {
-      return data.keys().hasAll(['id', 'termId', 'halaqaId', 'studentId', 'type', 'reversed', 'createdAt'])
+    function isValidLedgerCreate(data, entryId) {
+      return data.keys().hasAll(['id', 'termId', 'halaqaId', 'studentId', 'type', 'reversed', 'createdAt', 'deducted'])
         && data.keys().hasOnly(['id', 'termId', 'halaqaId', 'studentId', 'studentName', 'type', 'shieldIndex', 'shieldName', 'deducted', 'added', 'reversed', 'createdAt', 'createdBy', 'createdByEmail'])
-        && isValidStr(data.id, 1, 100)
-        && isValidStr(data.termId, 1, 80)
-        && isValidStr(data.halaqaId, 1, 120)
-        && isValidStr(data.studentId, 1, 160)
+        && data.id == entryId
+        && data.id is string && data.id.size() > 0 && data.id.size() <= 100
+        && data.termId is string && data.termId.size() > 0 && data.termId.size() <= 80
+        && data.halaqaId is string && data.halaqaId.size() > 0 && data.halaqaId.size() <= 120
+        && data.studentId is string && data.studentId.size() > 0 && data.studentId.size() <= 160
         && isValidOptStr(data, 'studentName', 120)
-        && data.type in ['shield_redeem', 'card_swap']
-        && (!('shieldIndex' in data) || isValidShieldIndex(data.shieldIndex))
+        && (!('shieldIndex' in data) || (data.shieldIndex is int && data.shieldIndex >= 0 && data.shieldIndex <= 6))
         && isValidOptStr(data, 'shieldName', 80)
-        && (!('deducted' in data) || isValidNonNegPool(data.deducted))
-        && (!('added' in data) || isValidNonNegPool(data.added))
-        && data.reversed is bool
+        && isValidCardMap(data.deducted, 0, 999)
+        && !isAllZeroPool(data.deducted)
+        && data.reversed == false
         && isValidIso(data.createdAt)
         && isValidOptStr(data, 'createdBy', 160)
-        && (!('createdByEmail' in data) || isValidEmail(data.createdByEmail));
+        && data.get('createdByEmail', '').lower() == request.auth.token.email.lower();
     }
 
-    function isValidWarehouse(data) {
+    function isValidWarehouseMutable(data) {
       return data.keys().hasAll(['termId', 'initialCards', 'initialShields', 'cardAdjustments', 'shieldAdjustments', 'batches'])
         && data.keys().hasOnly(['termId', 'initialCards', 'initialShields', 'cardAdjustments', 'shieldAdjustments', 'batches', 'updatedAt', 'updatedBy'])
-        && isValidStr(data.termId, 1, 80)
-        && isValidWarehouseCardMap(data.initialCards, 0)
-        && isValidWarehouseShieldMap(data.initialShields, 0)
-        && isValidWarehouseCardMap(data.cardAdjustments, -100000)
-        && isValidWarehouseShieldMap(data.shieldAdjustments, -100000)
+        && isValidCardMap(data.cardAdjustments, -100000, 100000)
+        && isValidShieldMap(data.shieldAdjustments, -100000, 100000)
         && data.batches is list
         && data.batches.size() <= 500
         && isValidOptIso(data, 'updatedAt')
@@ -427,35 +412,35 @@ service cloud.firestore {
     match /ledger/{entryId} {
       allow get, list: if canReadHalaqaData(resource.data.halaqaId);
       allow create: if isSignedIn()
-        && isValidLedgerEntry(request.resource.data)
-        && request.resource.data.id == entryId
-        && request.resource.data.reversed == false
-        && request.resource.data.get('createdByEmail', '').lower() == myEmail()
+        && (
+          (
+            request.resource.data.type == 'shield_redeem'
+            && canReadHalaqaData(request.resource.data.halaqaId)
+            && request.resource.data.get('shieldIndex', 0) >= 1
+            && request.resource.data.get('shieldName', '').size() >= 1
+            && request.resource.data.get('deducted', {}).get('dalil', 0) == 0
+            && request.resource.data.get('deducted', {}).get('red', 0) == 0
+            && (!('added' in request.resource.data)
+                || (request.resource.data.added is map
+                    && request.resource.data.added.keys().hasOnly(['prayer', 'quran', 'knowledge', 'excellence', 'horsemanship', 'gold', 'dalil', 'red'])
+                    && isAllZeroPool(request.resource.data.added)))
+          )
+          || (
+            request.resource.data.type == 'card_swap'
+            && isAdmin()
+            && ('added' in request.resource.data)
+            && isValidCardMap(request.resource.data.added, 0, 999)
+            && !isAllZeroPool(request.resource.data.added)
+          )
+        )
+        && isValidLedgerCreate(request.resource.data, entryId)
         && halaqaMatchesTerm(request.resource.data.halaqaId, request.resource.data.termId)
         && studentMatchesHalaqaAndTerm(
           request.resource.data.studentId,
           request.resource.data.halaqaId,
           request.resource.data.termId
-        )
-        && (
-          (
-            request.resource.data.type == 'shield_redeem'
-            && canReadHalaqaData(request.resource.data.halaqaId)
-            && request.resource.data.get('shieldIndex', 0) is int
-            && request.resource.data.get('shieldIndex', 0) >= 1
-            && request.resource.data.get('shieldIndex', 0) <= 6
-            && isValidStr(request.resource.data.get('shieldName', ''), 1, 80)
-            && ('deducted' in request.resource.data)
-            && (!('added' in request.resource.data) || isAllZeroPool(request.resource.data.added))
-          )
-          || (
-            request.resource.data.type == 'card_swap'
-            && isAdmin()
-            && ('deducted' in request.resource.data)
-            && ('added' in request.resource.data)
-          )
         );
-      allow update: if isValidLedgerEntry(request.resource.data)
+      allow update: if isSignedIn()
         && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversed'])
         && resource.data.reversed == false
         && request.resource.data.reversed == true
@@ -470,13 +455,16 @@ service cloud.firestore {
     match /warehouse/{termId} {
       allow get, list: if isAdmin();
       allow create: if isAdmin()
-        && isValidWarehouse(request.resource.data)
+        && isValidWarehouseMutable(request.resource.data)
+        && isValidStr(request.resource.data.termId, 1, 80)
         && request.resource.data.termId == termId
+        && isValidCardMap(request.resource.data.initialCards, 0, 100000)
+        && isValidShieldMap(request.resource.data.initialShields, 0, 100000)
         && request.resource.data.get('updatedBy', '').lower() == myEmail()
         && termExists(termId);
       allow update: if isAdmin()
-        && isValidWarehouse(request.resource.data)
         && areImmutableFieldsUnchanged(['termId', 'initialCards', 'initialShields'])
+        && isValidWarehouseMutable(request.resource.data)
         && request.resource.data.get('updatedBy', '').lower() == myEmail();
       allow delete: if false;
     }
