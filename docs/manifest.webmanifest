@@ -1,0 +1,21 @@
+{
+  "name": "جامع التقوى — منظومة الحلقات",
+  "short_name": "حلقات التقوى",
+  "description": "رصد كروت الحلقات، طاولة التبديل والدروع، ومتابعة جامع التقوى",
+  "lang": "ar",
+  "dir": "rtl",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#065F46",
+  "theme_color": "#065F46",
+  "icons": [
+    {
+      "src": "./icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}

@@ -1,0 +1,2447 @@
+import {
+  auth,
+  db,
+  signInWithGoogle,
+  signOut,
+  onAuthStateChanged,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  collection,
+  query,
+  where,
+  onSnapshot,
+  writeBatch,
+  handleFirestoreError,
+  OperationType
+} from './firebase.js';
+import {
+  MOSQUE_NAME,
+  BOOTSTRAP_MANAGER_EMAIL,
+  DEFAULT_TERM_ID,
+  DEFAULT_TERM_NAME,
+  SHIELD_DEFS,
+  CORE_CARDS,
+  ALL_POOL_CARDS,
+  INVENTORY_CARDS,
+  CORE_KEYS,
+  POOL_KEYS,
+  INV_KEYS,
+  KEY_TO_LABEL,
+  CARD_LABEL_TO_KEY,
+  emptyPool,
+  emptyRecord,
+  shieldNameByIndex,
+  normalizeArabic,
+  escapeHtml,
+  emailToKey,
+  getDateContext,
+  addDays,
+  toLocalISO,
+  shortDM,
+  formatArabicDate,
+  formatMonthLabel,
+  formatSaturdayLabel,
+  getCoreTotal,
+  hasActivity,
+  getExtrasCount,
+  buildPerSessionContribMap,
+  computeStudentState,
+  computeWarehouseStock,
+  computeDenseTiedGroups,
+  computeWeekStats,
+  computeHalaqaHistory,
+  buildWeeklyParentsMessage,
+  buildMonthlyParentsMessage,
+  buildAdminReminderMessage
+} from './engine.js';
+import { SEED_HALAQAS, SEED_STUDENTS, SEED_SESSIONS, SEED_WAREHOUSE } from './seedData.js';
+
+// Register offline Service Worker cleanly using relative path
+if ('serviceWorker' in navigator) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('./sw.js').catch(() => {});
+  });
+}
+
+const dateCtx = getDateContext();
+
+// Local UI prefs (only display preferences — never domain data!)
+const PREFS_KEY = 'taqwa_ui_prefs_v1';
+function loadPrefs() {
+  const def = {
+    tab: 'weekly',
+    weeklyCardMode: 'none',
+    showTop3: true,
+    showDalil: true,
+    showGold: true,
+    showRed: true,
+    monthlyShowCounts: true,
+    monthlyFinalMode: 'auto'
+  };
+  try {
+    const raw = localStorage.getItem(PREFS_KEY);
+    return raw ? { ...def, ...JSON.parse(raw) } : def;
+  } catch {
+    return def;
+  }
+}
+function savePrefs() {
+  try { localStorage.setItem(PREFS_KEY, JSON.stringify(ui.reportPrefs)); } catch {}
+}
+
+// App State
+const state = {
+  user: null,
+  emailKey: '',
+  member: null,
+  meta: null,
+  termId: DEFAULT_TERM_ID,
+  halaqas: [],
+  students: [],
+  sessions: [],
+  ledger: [],
+  warehouse: null,
+  members: [],
+  unsubs: []
+};
+
+const ui = {
+  mode: 'teacher',          // 'teacher' | 'halaqa' | 'admin' | 'manager'
+  halaqaSection: 'hub',     // 'hub' | 'stats' | 'roster' | 'shields' | 'weeks'
+  adminTab: 'eligible',     // 'eligible' | 'swap' | 'inv'
+  mgrTab: 'overview',       // 'overview' | 'inv' | 'access' | 'data'
+  activeHalaqaId: '',       // doc ID (${termId}__${slug})
+  activeDate: dateCtx.latestValidSaturdayISO,
+  searchOpen: false,
+  searchQuery: '',
+  rosterFilter: '',
+  adminSearch: '',
+  adminSelectedStudentId: '',
+  adminSwapFrom: 'prayer',
+  adminSwapTo: 'quran',
+  adminSwapMult: 1,
+  rankMode: 'all',
+  selectedReportMonth: dateCtx.currentMonthKey,
+  reportPrefs: loadPrefs(),
+  sheetStudentId: null,
+  sheetDraft: null,
+  sheetUndo: [],
+  sheetSwapDraft: { from: 'الذهبي', to: 'الصلاة', mult: 1 },
+  editingStudentId: null,
+  editDesired: null,
+  redeemStudentId: null,
+  redeemUseGold: 0,
+  editingHalaqaId: null,
+  editingMemberEmail: null,
+  invTarget: null,
+  toastTimer: null
+};
+
+const $ = (id) => document.getElementById(id);
+
+const els = {
+  loadingScreen: $('loadingScreen'),
+  authScreen: $('authScreen'),
+  unauthScreen: $('unauthScreen'),
+  mainShell: $('mainShell'),
+  googleSignInBtn: $('googleSignInBtn'),
+  authErrorText: $('authErrorText'),
+  openInBrowserLink: $('openInBrowserLink'),
+  unauthEmailPill: $('unauthEmailPill'),
+  unauthSwitchBtn: $('unauthSwitchBtn'),
+  brandHeader: $('brandHeader'),
+  headerTitleText: $('headerTitleText'),
+  syncDot: $('syncDot'),
+  headerRightBtn: $('headerRightBtn'),
+  headerRightLabel: $('headerRightLabel'),
+  headerPendingDot: $('headerPendingDot'),
+  offlineBanner: $('offlineBanner'),
+  stickyControlBar: $('stickyControlBar'),
+  openDatePickerBtn: $('openDatePickerBtn'),
+  searchToggleBtn: $('searchToggleBtn'),
+  searchTriggerText: $('searchTriggerText'),
+  progressPill: $('progressPill'),
+  searchDrawer: $('searchDrawer'),
+  searchInput: $('searchInput'),
+  searchClearBtn: $('searchClearBtn'),
+  teacherScoringView: $('teacherScoringView'),
+  reassureBanner: $('reassureBanner'),
+  unscoredCount: $('unscoredCount'),
+  scoredCount: $('scoredCount'),
+  scoredSection: $('scoredSection'),
+  unscoredList: $('unscoredList'),
+  scoredList: $('scoredList'),
+  halaqaView: $('halaqaView'),
+  halaqaHubSection: $('halaqaHubSection'),
+  hubSnapshot: $('hubSnapshot'),
+  hubRoleCard: $('hubRoleCard'),
+  hubHalaqaPickerWrap: $('hubHalaqaPickerWrap'),
+  hubHalaqaSelect: $('hubHalaqaSelect'),
+  hubRoleButtons: $('hubRoleButtons'),
+  hubRosterSub: $('hubRosterSub'),
+  hubShieldsTile: $('hubShieldsTile'),
+  hubShieldsBadge: $('hubShieldsBadge'),
+  hubShieldsSub: $('hubShieldsSub'),
+  hubWeeksSub: $('hubWeeksSub'),
+  hubOpenParentsReportBtn: $('hubOpenParentsReportBtn'),
+  hubOpenBulkAuditBtn: $('hubOpenBulkAuditBtn'),
+  hubAccountEmail: $('hubAccountEmail'),
+  hubSignOutBtn: $('hubSignOutBtn'),
+  halaqaStatsSection: $('halaqaStatsSection'),
+  avgStatusPill: $('avgStatusPill'),
+  avgKpiGrid: $('avgKpiGrid'),
+  avgGaugeWrap: $('avgGaugeWrap'),
+  weeklyAvgChartWrap: $('weeklyAvgChartWrap'),
+  shieldDistList: $('shieldDistList'),
+  overallTopBox: $('overallTopBox'),
+  currentMonthChampBox: $('currentMonthChampBox'),
+  openMonthlyWaFromStatsBtn: $('openMonthlyWaFromStatsBtn'),
+  pastMonthsWrap: $('pastMonthsWrap'),
+  pastMonthsList: $('pastMonthsList'),
+  rankModeAllBtn: $('rankModeAllBtn'),
+  rankModeMonthBtn: $('rankModeMonthBtn'),
+  rankModeWeekBtn: $('rankModeWeekBtn'),
+  rankModeAvgBtn: $('rankModeAvgBtn'),
+  leaderboardNote: $('leaderboardNote'),
+  leaderboardList: $('leaderboardList'),
+  halaqaRosterSection: $('halaqaRosterSection'),
+  halaqaStudentsMeta: $('halaqaStudentsMeta'),
+  rosterSortAlphaBtn: $('rosterSortAlphaBtn'),
+  rosterSortCustomBtn: $('rosterSortCustomBtn'),
+  halaqaStudentFilter: $('halaqaStudentFilter'),
+  halaqaRosterList: $('halaqaRosterList'),
+  archivedStudentsDetails: $('archivedStudentsDetails'),
+  archivedCountBadge: $('archivedCountBadge'),
+  archivedStudentsList: $('archivedStudentsList'),
+  openAddStudentBtn: $('openAddStudentBtn'),
+  halaqaShieldsSection: $('halaqaShieldsSection'),
+  eligibleShieldsCard: $('eligibleShieldsCard'),
+  eligibleShieldsList: $('eligibleShieldsList'),
+  shieldProgressList: $('shieldProgressList'),
+  halaqaWeeksSection: $('halaqaWeeksSection'),
+  pastWeeksList: $('pastWeeksList'),
+  adminModeView: $('adminModeView'),
+  adminTabEligibleBtn: $('adminTabEligibleBtn'),
+  adminTabSwapBtn: $('adminTabSwapBtn'),
+  adminTabInvBtn: $('adminTabInvBtn'),
+  adminEligiblePanel: $('adminEligiblePanel'),
+  adminPrepSummary: $('adminPrepSummary'),
+  adminPrepChips: $('adminPrepChips'),
+  adminEligibleList: $('adminEligibleList'),
+  adminRecentLedger: $('adminRecentLedger'),
+  adminSwapPanel: $('adminSwapPanel'),
+  adminAddStudentBtn: $('adminAddStudentBtn'),
+  adminSearchInput: $('adminSearchInput'),
+  adminSearchResults: $('adminSearchResults'),
+  adminSelectedStudentCard: $('adminSelectedStudentCard'),
+  adminInvPanel: $('adminInvPanel'),
+  adminInvContainer: $('adminInvContainer'),
+  managerModeView: $('managerModeView'),
+  mgrTabOverviewBtn: $('mgrTabOverviewBtn'),
+  mgrTabInvBtn: $('mgrTabInvBtn'),
+  mgrTabAccessBtn: $('mgrTabAccessBtn'),
+  mgrTabDataBtn: $('mgrTabDataBtn'),
+  mgrOverviewPanel: $('mgrOverviewPanel'),
+  mgrRadarCard: $('mgrRadarCard'),
+  mgrRadarList: $('mgrRadarList'),
+  mgrMonthAvgTitle: $('mgrMonthAvgTitle'),
+  mgrHalaqasList: $('mgrHalaqasList'),
+  mgrAccumList: $('mgrAccumList'),
+  mgrInvPanel: $('mgrInvPanel'),
+  mgrInvContainer: $('mgrInvContainer'),
+  mgrAccessPanel: $('mgrAccessPanel'),
+  mgrAddHalaqaBtn: $('mgrAddHalaqaBtn'),
+  mgrManageHalaqasList: $('mgrManageHalaqasList'),
+  mgrAddMemberBtn: $('mgrAddMemberBtn'),
+  mgrMembersList: $('mgrMembersList'),
+  mgrDataPanel: $('mgrDataPanel'),
+  mgrExportCsvBtn: $('mgrExportCsvBtn'),
+  newTermNameInput: $('newTermNameInput'),
+  mgrResetInitBtn: $('mgrResetInitBtn'),
+  mgrResetConfirmRow: $('mgrResetConfirmRow'),
+  mgrResetCancelBtn: $('mgrResetCancelBtn'),
+  mgrResetConfirmBtn: $('mgrResetConfirmBtn'),
+  mgrAccountEmail: $('mgrAccountEmail'),
+  mgrSignOutBtn: $('mgrSignOutBtn'),
+  listFooter: $('listFooter'),
+  openSubmitBtn: $('openSubmitBtn'),
+  sentCalmBar: $('sentCalmBar'),
+  openParentsChipBtn: $('openParentsChipBtn'),
+  openSummaryChipBtn: $('openSummaryChipBtn'),
+  toastEl: $('toastEl'),
+  toastText: $('toastText'),
+  toastCloseBtn: $('toastCloseBtn')
+};
+
+function showToast(msg, isError = false, ms = 3600) {
+  clearTimeout(ui.toastTimer);
+  els.toastText.textContent = msg;
+  els.toastEl.classList.toggle('is-error', isError);
+  els.toastEl.classList.remove('hidden');
+  ui.toastTimer = setTimeout(() => els.toastEl.classList.add('hidden'), ms);
+}
+els.toastCloseBtn.addEventListener('click', () => els.toastEl.classList.add('hidden'));
+
+function updateOnlineUI() {
+  const online = navigator.onLine;
+  els.syncDot.classList.toggle('is-offline', !online);
+  els.syncDot.title = online ? 'متصل' : 'أوفلاين — محفوظ محلياً';
+  els.offlineBanner.classList.toggle('hidden', online);
+}
+window.addEventListener('online', updateOnlineUI);
+window.addEventListener('offline', updateOnlineUI);
+updateOnlineUI();
+
+function copyText(text, hostEl, onDone) {
+  const fallback = () => {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.opacity = '0';
+    (hostEl || document.body).appendChild(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand('copy'); } catch {}
+    ta.remove();
+    return ok;
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(text).then(() => onDone(true)).catch(() => onDone(fallback()));
+  } else {
+    onDone(fallback());
+  }
+}
+
+// Helpers for reading current state arrays
+function getHalaqaById(hid) {
+  return state.halaqas.find(h => h.id === hid) || null;
+}
+function getStudentsForHalaqa(hid, includeArchived = false) {
+  return state.students.filter(s => s.halaqaId === hid && (includeArchived || !s.archived));
+}
+function getOrderedStudentsForHalaqa(hid) {
+  const h = getHalaqaById(hid);
+  const active = getStudentsForHalaqa(hid, false);
+  if (h?.sortMode === 'custom' && Array.isArray(h.studentOrder) && h.studentOrder.length > 0) {
+    const pos = new Map(h.studentOrder.map((id, i) => [id, i]));
+    return [...active].sort((a, b) => (pos.get(a.id) ?? 9999) - (pos.get(b.id) ?? 9999) || a.name.localeCompare(b.name, 'ar'));
+  }
+  return [...active].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+function getSessionsForHalaqa(hid) {
+  return state.sessions.filter(s => s.halaqaId === hid);
+}
+function getSessionDoc(hid, weekIso) {
+  return state.sessions.find(s => s.halaqaId === hid && s.weekIso === weekIso) || null;
+}
+function getStudentState(student) {
+  const hSess = getSessionsForHalaqa(student.halaqaId);
+  return computeStudentState(student, hSess, state.ledger);
+}
+function getAccessibleHalaqas() {
+  if (!state.member) return [];
+  if (state.member.isManager || state.member.isAdmin) return [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const allowed = new Set(state.member.halaqaIds || []);
+  return state.halaqas.filter(h => allowed.has(h.id)).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+}
+
+function detachListeners() {
+  state.unsubs.forEach(fn => { try { fn(); } catch {} });
+  state.unsubs = [];
+}
+
+function showGate(which) {
+  els.loadingScreen.classList.toggle('hidden', which !== 'loading');
+  els.authScreen.classList.toggle('hidden', which !== 'auth');
+  els.unauthScreen.classList.toggle('hidden', which !== 'unauth');
+  els.mainShell.classList.toggle('hidden', which !== 'app');
+}
+
+// First-run seeding for BOOTSTRAP_MANAGER_EMAIL only
+async function seedInitialDataIfNeeded(user) {
+  const metaRef = doc(db, 'meta', 'config');
+  const metaSnap = await getDoc(metaRef);
+  if (metaSnap.exists()) return metaSnap.data();
+
+  const nowIso = new Date().toISOString();
+  const termId = DEFAULT_TERM_ID;
+
+  const ops = [];
+  ops.push({ ref: doc(db, 'terms', termId), data: { id: termId, name: DEFAULT_TERM_NAME, active: true, createdAt: nowIso } });
+  ops.push({ ref: doc(db, 'meta', 'config'), data: { mosqueName: MOSQUE_NAME, activeTermId: termId, activeTermName: DEFAULT_TERM_NAME, seededAt: nowIso, updatedAt: nowIso } });
+  ops.push({ ref: doc(db, 'members', BOOTSTRAP_MANAGER_EMAIL), data: { email: BOOTSTRAP_MANAGER_EMAIL, displayName: user.displayName || 'مدير الحلقات', isManager: true, isAdmin: true, halaqaIds: [`${termId}__abdullah-ibn-abbas`], updatedAt: nowIso } });
+  ops.push({ ref: doc(db, 'warehouse', termId), data: { termId, ...SEED_WAREHOUSE, updatedAt: nowIso, updatedBy: emailToKey(user.email) } });
+
+  SEED_HALAQAS.forEach(h => {
+    const docId = `${termId}__${h.id}`;
+    ops.push({ ref: doc(db, 'halaqas', docId), data: { id: docId, slug: h.id, termId, name: h.name, teacherName: h.teacherName, sortMode: 'alpha', studentOrder: [], createdAt: nowIso } });
+  });
+
+  SEED_STUDENTS.forEach(s => {
+    const docId = `${termId}__${s.id}`;
+    ops.push({ ref: doc(db, 'students', docId), data: { id: docId, termId, halaqaId: `${termId}__${s.halaqaId}`, name: s.name, baseShieldIndex: s.baseShieldIndex, baseline: s.baseline, checkpoint: null, archived: false, updatedAt: nowIso } });
+  });
+
+  SEED_SESSIONS.forEach(sess => {
+    const hDocId = `${termId}__${sess.halaqaId}`;
+    const docId = `${termId}__${sess.halaqaId}__${sess.weekIso}`;
+    const mappedRecs = {};
+    Object.entries(sess.records).forEach(([sid, rec]) => {
+      mappedRecs[`${termId}__${sid}`] = rec;
+    });
+    ops.push({ ref: doc(db, 'sessions', docId), data: { termId, halaqaId: hDocId, weekIso: sess.weekIso, status: sess.status, submittedAt: sess.submittedAt, updatedAt: sess.updatedAt, updatedBy: sess.updatedBy, records: mappedRecs } });
+  });
+
+  // Chunk into <= 350 writes per batch
+  for (let i = 0; i < ops.length; i += 350) {
+    const batch = writeBatch(db);
+    ops.slice(i, i + 350).forEach(op => batch.set(op.ref, op.data));
+    await batch.commit();
+  }
+
+  return { mosqueName: MOSQUE_NAME, activeTermId: termId, activeTermName: DEFAULT_TERM_NAME };
+}
+
+function attachTermListeners() {
+  // Keep meta & members listeners; replace term-scoped ones
+  state.unsubs.forEach(fn => { try { fn(); } catch {} });
+  state.unsubs = [];
+
+  // 1. Meta listener (picks up term resets live!)
+  state.unsubs.push(onSnapshot(doc(db, 'meta', 'config'), (snap) => {
+    if (!snap.exists()) return;
+    const data = snap.data();
+    const changed = state.meta && data.activeTermId !== state.termId;
+    state.meta = data;
+    state.termId = data.activeTermId || DEFAULT_TERM_ID;
+    if (changed) {
+      ui.activeHalaqaId = '';
+      attachTermListeners();
+    }
+  }, (err) => handleFirestoreError(err, OperationType.GET, 'meta/config')));
+
+  // 2. Members listener (Manager gets all; others only their own doc)
+  if (state.member.isManager) {
+    state.unsubs.push(onSnapshot(collection(db, 'members'), (snap) => {
+      state.members = snap.docs.map(d => ({ ...d.data(), emailKey: d.id }));
+      if (ui.mode === 'manager') renderManagerView();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'members')));
+  } else {
+    state.unsubs.push(onSnapshot(doc(db, 'members', state.emailKey), (snap) => {
+      if (snap.exists()) {
+        const nextMem = snap.data();
+        const prevSig = JSON.stringify([Boolean(state.member.isManager), Boolean(state.member.isAdmin), [...(state.member.halaqaIds || [])].sort()]);
+        const nextSig = JSON.stringify([Boolean(nextMem.isManager), Boolean(nextMem.isAdmin), [...(nextMem.halaqaIds || [])].sort()]);
+        state.member = nextMem;
+        if (prevSig !== nextSig) {
+          attachTermListeners();
+        } else {
+          renderActiveMode();
+        }
+      }
+    }, (err) => handleFirestoreError(err, OperationType.GET, `members/${state.emailKey}`)));
+  }
+
+  const termId = state.termId;
+  const fullAccess = Boolean(state.member.isManager || state.member.isAdmin);
+  const myHalaqaDocIds = (state.member.halaqaIds || [])
+    .filter(id => typeof id === 'string' && id.startsWith(`${termId}__`))
+    .slice(0, 30);
+
+  const onDataUpdated = () => {
+    // Ensure valid activeHalaqaId
+    const accessible = getAccessibleHalaqas();
+    if (!ui.activeHalaqaId || !accessible.some(h => h.id === ui.activeHalaqaId)) {
+      ui.activeHalaqaId = accessible[0]?.id || '';
+    }
+    if (!ui.activeHalaqaId && ui.mode === 'teacher') {
+      if (state.member.isAdmin) ui.mode = 'admin';
+      else if (state.member.isManager) ui.mode = 'manager';
+    }
+    renderActiveMode();
+  };
+
+  if (fullAccess) {
+    state.unsubs.push(onSnapshot(query(collection(db, 'halaqas'), where('termId', '==', termId)), (snap) => {
+      state.halaqas = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      onDataUpdated();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'halaqas')));
+
+    state.unsubs.push(onSnapshot(query(collection(db, 'students'), where('termId', '==', termId)), (snap) => {
+      state.students = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      onDataUpdated();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'students')));
+
+    state.unsubs.push(onSnapshot(query(collection(db, 'sessions'), where('termId', '==', termId)), (snap) => {
+      state.sessions = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      onDataUpdated();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'sessions')));
+
+    state.unsubs.push(onSnapshot(query(collection(db, 'ledger'), where('termId', '==', termId)), (snap) => {
+      state.ledger = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      onDataUpdated();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'ledger')));
+
+    state.unsubs.push(onSnapshot(doc(db, 'warehouse', termId), (snap) => {
+      state.warehouse = snap.exists() ? snap.data() : null;
+      if (ui.mode === 'admin' || ui.mode === 'manager') renderActiveMode();
+    }, (err) => handleFirestoreError(err, OperationType.GET, `warehouse/${termId}`)));
+  } else if (myHalaqaDocIds.length > 0) {
+    // Teacher-only: strictly scoped single-field queries (zero composite indexes!)
+    state.halaqas = [];
+    myHalaqaDocIds.forEach(hId => {
+      state.unsubs.push(onSnapshot(doc(db, 'halaqas', hId), (snap) => {
+        if (snap.exists()) {
+          const item = { ...snap.data(), id: snap.id };
+          const idx = state.halaqas.findIndex(x => x.id === snap.id);
+          if (idx >= 0) state.halaqas[idx] = item;
+          else state.halaqas.push(item);
+          onDataUpdated();
+        }
+      }, (err) => handleFirestoreError(err, OperationType.GET, `halaqas/${hId}`)));
+    });
+
+    state.unsubs.push(onSnapshot(query(collection(db, 'students'), where('halaqaId', 'in', myHalaqaDocIds)), (snap) => {
+      state.students = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      onDataUpdated();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'students')));
+
+    state.unsubs.push(onSnapshot(query(collection(db, 'sessions'), where('halaqaId', 'in', myHalaqaDocIds)), (snap) => {
+      state.sessions = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      onDataUpdated();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'sessions')));
+
+    state.unsubs.push(onSnapshot(query(collection(db, 'ledger'), where('halaqaId', 'in', myHalaqaDocIds)), (snap) => {
+      state.ledger = snap.docs.map(d => ({ ...d.data(), id: d.id }));
+      onDataUpdated();
+    }, (err) => handleFirestoreError(err, OperationType.LIST, 'ledger')));
+  }
+}
+
+// Auth Lifecycle
+onAuthStateChanged(auth, async (user) => {
+  detachListeners();
+  if (!user) {
+    state.user = null;
+    state.member = null;
+    state.emailKey = '';
+    if (window.self !== window.top) {
+      els.openInBrowserLink.href = window.location.href;
+      els.openInBrowserLink.classList.remove('hidden');
+    }
+    showGate('auth');
+    return;
+  }
+
+  state.user = user;
+  state.emailKey = emailToKey(user.email);
+  showGate('loading');
+
+  try {
+    if (state.emailKey === BOOTSTRAP_MANAGER_EMAIL) {
+      const meta = await seedInitialDataIfNeeded(user);
+      state.meta = meta;
+      state.termId = meta.activeTermId || DEFAULT_TERM_ID;
+    }
+
+    const memSnap = await getDoc(doc(db, 'members', state.emailKey));
+    if (!memSnap.exists()) {
+      els.unauthEmailPill.textContent = user.email || state.emailKey;
+      showGate('unauth');
+      return;
+    }
+
+    state.member = memSnap.data();
+    if (!state.meta) {
+      const mSnap = await getDoc(doc(db, 'meta', 'config'));
+      state.meta = mSnap.exists() ? mSnap.data() : { mosqueName: MOSQUE_NAME, activeTermId: DEFAULT_TERM_ID, activeTermName: DEFAULT_TERM_NAME };
+      state.termId = state.meta.activeTermId || DEFAULT_TERM_ID;
+    }
+
+    // Determine initial landing mode
+    if ((state.member.halaqaIds || []).length > 0) {
+      ui.mode = 'teacher';
+    } else if (state.member.isAdmin) {
+      ui.mode = 'admin';
+    } else if (state.member.isManager) {
+      ui.mode = 'manager';
+    } else {
+      els.unauthEmailPill.textContent = user.email || state.emailKey;
+      showGate('unauth');
+      return;
+    }
+
+    els.hubAccountEmail.textContent = user.email || '';
+    els.mgrAccountEmail.textContent = user.email || '';
+    showGate('app');
+    attachTermListeners();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, 'bootstrap');
+    els.authErrorText.textContent = 'تعذر الاتصال ببيانات المسجد. تحقق من الإنترنت وحاول مجدداً.';
+    els.authErrorText.classList.remove('hidden');
+    showGate('auth');
+  }
+});
+
+// Sign-in / Sign-out events
+els.googleSignInBtn.addEventListener('click', async () => {
+  els.authErrorText.classList.add('hidden');
+  els.googleSignInBtn.disabled = true;
+  try {
+    await signInWithGoogle();
+  } catch (err) {
+    const code = err?.code || '';
+    els.authErrorText.textContent =
+      code === 'auth/popup-blocked'
+        ? 'المتصفح منع نافذة تسجيل الدخول. افتح الرابط في المتصفح الخارجي وحاول مرة أخرى.'
+        : 'تعذر إتمام تسجيل الدخول. جرّب فتح الصفحة في المتصفح الخارجي.';
+    els.authErrorText.classList.remove('hidden');
+    els.openInBrowserLink.href = window.location.href;
+    els.openInBrowserLink.classList.remove('hidden');
+  } finally {
+    els.googleSignInBtn.disabled = false;
+  }
+});
+
+const doSignOut = async () => {
+  detachListeners();
+  await signOut(auth);
+};
+els.unauthSwitchBtn.addEventListener('click', doSignOut);
+els.hubSignOutBtn.addEventListener('click', doSignOut);
+els.mgrSignOutBtn.addEventListener('click', doSignOut);
+
+// ==================== MODE & HEADER CONTROLLER ====================
+function setMode(mode, halaqaSection = 'hub') {
+  ui.mode = mode;
+  if (mode === 'halaqa') ui.halaqaSection = halaqaSection;
+  renderActiveMode();
+  window.scrollTo({ top: 0 });
+}
+
+function renderActiveMode() {
+  const isTeacher = ui.mode === 'teacher';
+  const isHalaqa = ui.mode === 'halaqa';
+  const isAdmin = ui.mode === 'admin';
+  const isMgr = ui.mode === 'manager';
+
+  const curH = getHalaqaById(ui.activeHalaqaId);
+  els.brandHeader.classList.toggle('is-sticky', !isTeacher);
+  els.brandHeader.classList.toggle('is-admin', isAdmin);
+  els.brandHeader.classList.toggle('is-manager', isMgr);
+
+  els.stickyControlBar.classList.toggle('hidden', !isTeacher);
+  els.teacherScoringView.classList.toggle('hidden', !isTeacher);
+  els.listFooter.classList.toggle('hidden', !isTeacher);
+  els.halaqaView.classList.toggle('hidden', !isHalaqa);
+  els.adminModeView.classList.toggle('hidden', !isAdmin);
+  els.managerModeView.classList.toggle('hidden', !isMgr);
+
+  if (isTeacher) {
+    els.headerTitleText.textContent = curH ? `حلقة ${curH.name}` : MOSQUE_NAME;
+    els.headerRightLabel.textContent = '⚙️ بيانات الحلقة';
+    const eligCount = curH ? getStudentsForHalaqa(curH.id, false).filter(s => getStudentState(s).isEligibleForNextShield).length : 0;
+    els.headerPendingDot.textContent = String(eligCount);
+    els.headerPendingDot.classList.toggle('hidden', eligCount === 0);
+    renderTeacherScoring();
+  } else if (isHalaqa) {
+    const titles = {
+      hub: '⚙️ بيانات الحلقة',
+      stats: '📊 الإحصائيات والتشارتات',
+      roster: '👥 بيانات وأرصدة الطلاب',
+      shields: '🏆 الدروع والتسليم',
+      weeks: '📅 سجل الأسابيع السابقة'
+    };
+    els.headerTitleText.textContent = titles[ui.halaqaSection] || titles.hub;
+    els.headerRightLabel.textContent = ui.halaqaSection === 'hub' ? '→ رجوع للرصد' : '→ بيانات الحلقة';
+    els.headerPendingDot.classList.add('hidden');
+    renderHalaqaView();
+  } else if (isAdmin) {
+    els.headerTitleText.textContent = '🔄 وضع الإداري — الطاولة';
+    els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : '🚪 خروج';
+    els.headerPendingDot.classList.add('hidden');
+    renderAdminView();
+  } else if (isMgr) {
+    els.headerTitleText.textContent = '👑 لوحة المدير';
+    els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : '🚪 خروج';
+    els.headerPendingDot.classList.add('hidden');
+    renderManagerView();
+  }
+}
+
+els.headerRightBtn.addEventListener('click', () => {
+  if (ui.mode === 'teacher') setMode('halaqa', 'hub');
+  else if (ui.mode === 'halaqa') {
+    if (ui.halaqaSection !== 'hub') setMode('halaqa', 'hub');
+    else setMode('teacher');
+  } else {
+    if ((state.member?.halaqaIds || []).length > 0 || ui.activeHalaqaId) setMode('teacher');
+    else doSignOut();
+  }
+});
+
+// ==================== TEACHER SCORING VIEW (v5 Locked UX) ====================
+function renderTeacherScoring() {
+  const hid = ui.activeHalaqaId;
+  if (!hid) {
+    els.unscoredList.innerHTML = `<div class="empty-state">لا توجد حلقة معيّنة لك بعد.</div>`;
+    return;
+  }
+  const ordered = getOrderedStudentsForHalaqa(hid);
+  const sess = getSessionDoc(hid, ui.activeDate);
+  const totalStudents = ordered.length;
+  let doneCount = 0;
+  ordered.forEach(s => { if (sess?.records?.[s.id]?.done) doneCount++; });
+
+  els.openDatePickerBtn.textContent = `📅 ${formatSaturdayLabel(ui.activeDate, dateCtx)} ▾`;
+  els.progressPill.textContent = `تم ${doneCount} / ${totalStudents}`;
+
+  const isSubmitted = sess?.status === 'submitted';
+  const showReassure = ui.activeDate === dateCtx.latestValidSaturdayISO && !dateCtx.isTodaySaturday && isSubmitted;
+  if (showReassure) {
+    els.reassureBanner.textContent = `📅 يفتح سبت ${shortDM(dateCtx.nextUpcomingSatISO)} تلقائياً صباح السبت`;
+    els.reassureBanner.classList.remove('hidden');
+  } else {
+    els.reassureBanner.classList.add('hidden');
+  }
+
+  if (!isSubmitted) {
+    els.openSubmitBtn.textContent = 'إرسال الكروت للإدارة';
+    els.openSubmitBtn.classList.remove('hidden', 'is-dirty');
+    els.sentCalmBar.classList.add('hidden');
+  } else {
+    els.openSubmitBtn.classList.add('hidden');
+    els.sentCalmBar.classList.remove('hidden');
+  }
+
+  const q = normalizeArabic(ui.searchQuery);
+  const unscored = [];
+  const scored = [];
+  ordered.forEach(s => {
+    const rec = sess?.records?.[s.id] || emptyRecord();
+    const st = getStudentState(s);
+    if (q && !normalizeArabic(s.name).includes(q) && !normalizeArabic(st.shieldName).includes(q)) return;
+    if (rec.done) scored.push({ s, rec, st });
+    else unscored.push({ s, rec, st });
+  });
+
+  els.unscoredCount.textContent = String(unscored.length);
+  els.scoredCount.textContent = String(scored.length);
+  els.scoredSection.classList.toggle('hidden', scored.length === 0 && !q);
+
+  const cardHtml = ({ s, rec, st }) => {
+    const total = getCoreTotal(rec);
+    const badgeCls = rec.present && total >= 8 ? 'score-badge is-high tabular' : (rec.present ? 'score-badge is-present tabular' : 'score-badge tabular');
+    const tags = [];
+    if (st.shieldName) tags.push(`<span class="shield-tag">🛡️ ${escapeHtml(st.shieldName)}</span>`);
+    if (st.isEligibleForNextShield && st.nextShield) tags.push(`<span class="extra-mini is-eligible">مؤهّل لدرع ${escapeHtml(st.nextShield.name)}</span>`);
+    if (st.pendingTeacherSync) tags.push(`<span class="extra-mini is-sync">بانتظار مزامنة</span>`);
+    if (rec.done && total > 0) {
+      const dots = CORE_CARDS.filter(c => rec[c.key] > 0).map(c => `<span class="mini-dot tabular" style="--dot-color:${c.accent}">${rec[c.key]}</span>`).join('');
+      if (dots) tags.push(`<span class="done-mini-summary">${dots}</span>`);
+    } else if (rec.done && rec.present && total === 0 && getExtrasCount(rec) === 0) {
+      tags.push(`<span class="shield-tag">حاضر (0)</span>`);
+    }
+    if (rec.dalil > 0) tags.push(`<span class="extra-mini is-dalil tabular">دليل الخير${rec.dalil > 1 ? ` ${rec.dalil}` : ''}</span>`);
+    if (rec.gold > 0) tags.push(`<span class="extra-mini is-gold tabular">ذهبي ${rec.gold}</span>`);
+    if (rec.red > 0) tags.push(`<span class="extra-mini is-red tabular">أحمر ${rec.red}</span>`);
+
+    return `
+      <article class="student-card ${rec.done ? 'is-done' : ''}">
+        <button type="button" class="card-open-btn" data-open-sheet="${s.id}">
+          <span class="${badgeCls}">${total}</span>
+          <span class="student-meta">
+            <span class="student-name">${escapeHtml(s.name)}</span>
+            <span class="student-sub-line">${tags.join('')}</span>
+          </span>
+        </button>
+        ${rec.done
+          ? `<span class="btn-done-badge">✓ تم</span>`
+          : `<button type="button" class="btn-zero-present" data-quick-zero="${s.id}">حاضر (0)</button>`}
+      </article>
+    `;
+  };
+
+  els.unscoredList.innerHTML = unscored.length > 0
+    ? unscored.map(cardHtml).join('')
+    : `<div class="empty-state ${q ? '' : 'all-done'}">${q ? 'لا يوجد طالب مطابق' : 'أحسنت! تم رصد جميع طلاب الحلقة ✅'}</div>`;
+  els.scoredList.innerHTML = scored.map(cardHtml).join('');
+}
+
+// Partial per-student save (safe for concurrent offline teacher + assistant!)
+async function saveStudentRecord(halaqaId, weekIso, studentId, rec) {
+  const docId = `${halaqaId}__${weekIso}`;
+  const existing = getSessionDoc(halaqaId, weekIso);
+  const nowIso = new Date().toISOString();
+  const payload = {
+    termId: state.termId,
+    halaqaId,
+    weekIso,
+    status: existing?.status || 'draft',
+    updatedAt: nowIso,
+    updatedBy: state.member?.displayName || state.user?.email || '',
+    updatedByEmail: state.emailKey,
+    records: { [studentId]: rec }
+  };
+  if (existing?.submittedAt) payload.submittedAt = existing.submittedAt;
+  try {
+    await setDoc(doc(db, 'sessions', docId), payload, { merge: true });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `sessions/${docId}`);
+    showToast('تعذر حفظ السجل — تحقق من الصلاحيات', true);
+  }
+}
+
+async function handleScoringListClick(e) {
+  const openBtn = e.target.closest('[data-open-sheet]');
+  if (openBtn) { openStudentSheet(openBtn.dataset.openSheet); return; }
+  const zeroBtn = e.target.closest('[data-quick-zero]');
+  if (zeroBtn) {
+    const sid = zeroBtn.dataset.quickZero;
+    const rec = { ...emptyRecord(), present: true, done: true };
+    await saveStudentRecord(ui.activeHalaqaId, ui.activeDate, sid, rec);
+    showToast('تم تحضير الطالب (0 كروت) ✓');
+  }
+}
+els.unscoredList.addEventListener('click', handleScoringListClick);
+els.scoredList.addEventListener('click', handleScoringListClick);
+
+// Search toggle
+els.searchToggleBtn.addEventListener('click', () => {
+  ui.searchOpen = !ui.searchOpen;
+  els.searchDrawer.classList.toggle('hidden', !ui.searchOpen);
+  els.searchToggleBtn.setAttribute('aria-expanded', String(ui.searchOpen));
+  if (ui.searchOpen) els.searchInput.focus();
+  else { ui.searchQuery = ''; els.searchInput.value = ''; renderTeacherScoring(); }
+});
+els.searchInput.addEventListener('input', (e) => { ui.searchQuery = e.target.value; renderTeacherScoring(); });
+els.searchClearBtn.addEventListener('click', () => {
+  ui.searchQuery = ''; els.searchInput.value = ''; ui.searchOpen = false;
+  els.searchDrawer.classList.add('hidden');
+  renderTeacherScoring();
+});
+
+// Date Picker Dialog
+function getPastWeeksList() {
+  const set = new Set();
+  for (let i = 0; i < 8; i++) set.add(toLocalISO(addDays(dateCtx.latestValidSatDate, -i * 7)));
+  getSessionsForHalaqa(ui.activeHalaqaId).forEach(s => {
+    if (s.weekIso <= dateCtx.latestValidSaturdayISO) set.add(s.weekIso);
+  });
+  return Array.from(set).sort((a, b) => b.localeCompare(a));
+}
+
+els.openDatePickerBtn.addEventListener('click', () => {
+  const dlg = $('datePickerDialog');
+  $('datePickerSubtitle').textContent = dateCtx.isTodaySaturday
+    ? 'اليوم هو السبت — اختر الأسبوع المطلوب'
+    : `يفتح سبت ${shortDM(dateCtx.nextUpcomingSatISO)} تلقائياً صباح السبت`;
+  const hStudents = getStudentsForHalaqa(ui.activeHalaqaId, false);
+  $('datePickerList').innerHTML = getPastWeeksList().map(iso => {
+    const sess = getSessionDoc(ui.activeHalaqaId, iso);
+    const ws = computeWeekStats(hStudents, sess, false);
+    const chip = sess?.status === 'submitted'
+      ? '<span class="week-status-chip is-sent">✅ أُرسلت</span>'
+      : (ws.doneCount > 0 ? '<span class="week-status-chip is-draft">لم تُرسل</span>' : '<span class="week-status-chip">فارغ</span>');
+    return `
+      <button type="button" class="week-log-btn ${iso === ui.activeDate ? 'is-selected' : ''}" data-pick-date="${iso}">
+        <span class="week-log-info">
+          <span class="week-log-date tabular">${formatSaturdayLabel(iso, dateCtx)}</span>
+          <span class="week-log-sub tabular">تم ${ws.doneCount} / ${hStudents.length} · متوسط ${ws.avgCore.toFixed(1)}</span>
+        </span>
+        ${chip}
+      </button>`;
+  }).join('');
+  $('olderDateDetails').open = false;
+  $('olderDateInput').max = dateCtx.latestValidSaturdayISO;
+  $('olderDateError').textContent = '';
+  dlg.showModal();
+});
+$('datePickerCloseBtn').addEventListener('click', () => $('datePickerDialog').close());
+$('datePickerList').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-pick-date]');
+  if (!btn) return;
+  ui.activeDate = btn.dataset.pickDate;
+  $('datePickerDialog').close();
+  renderTeacherScoring();
+});
+$('openOlderDateBtn').addEventListener('click', () => {
+  const val = $('olderDateInput').value;
+  if (!val || val > dateCtx.latestValidSaturdayISO) {
+    $('olderDateError').textContent = `اختر تاريخاً لا يتجاوز سبت ${shortDM(dateCtx.latestValidSaturdayISO)}.`;
+    return;
+  }
+  ui.activeDate = val;
+  $('datePickerDialog').close();
+  renderTeacherScoring();
+});
+
+// ==================== FOCUS CARD SHEET ====================
+function openStudentSheet(sid) {
+  const student = state.students.find(s => s.id === sid);
+  if (!student) return;
+  const sess = getSessionDoc(student.halaqaId, ui.activeDate);
+  const existing = sess?.records?.[sid];
+  ui.sheetStudentId = sid;
+  ui.sheetDraft = existing ? JSON.parse(JSON.stringify({ ...emptyRecord(), ...existing })) : emptyRecord();
+  ui.sheetUndo = [];
+  ui.sheetSwapDraft = { from: 'الذهبي', to: 'الصلاة', mult: 1 };
+  $('extrasDetails').open = false;
+  $('swapDetails').open = false;
+  $('dalilHintMsg').classList.add('hidden');
+  $('swapErrorText').textContent = '';
+  renderStudentSheet();
+  const dlg = $('studentSheet');
+  if (!dlg.open) dlg.showModal();
+}
+
+function renderStudentSheet() {
+  const student = state.students.find(s => s.id === ui.sheetStudentId);
+  if (!student || !ui.sheetDraft) return;
+  const rec = ui.sheetDraft;
+  const st = getStudentState(student);
+  const total = getCoreTotal(rec);
+
+  $('studentSheetTitle').textContent = student.name;
+  const subParts = [st.shieldName ? `🛡️ ${st.shieldName}` : 'بدون درع'];
+  if (st.isEligibleForNextShield && st.nextShield) subParts.push(`مؤهّل لدرع ${st.nextShield.name}`);
+  else if (st.nextShield) subParts.push(`المطلوب: ${st.missingUnits} لـ ${st.nextShield.name}`);
+  $('studentSheetShield').textContent = subParts.join(' · ');
+
+  const eligBanner = $('sheetEligibleBanner');
+  if (st.isEligibleForNextShield && st.nextShield) {
+    eligBanner.textContent = `مؤهّل لدرع ${st.nextShield.name} — لا يتغيّر الدرع إلا عند تأكيد الإداري أو الأستاذ`;
+    eligBanner.classList.remove('hidden');
+  } else {
+    eligBanner.classList.add('hidden');
+  }
+
+  $('sheetTotalPill').textContent = `${total} كرت`;
+  const attBtn = $('sheetAttendanceBtn');
+  attBtn.textContent = rec.present ? 'حاضر ✓' : 'غائب';
+  attBtn.classList.toggle('is-present', !!rec.present);
+  $('sheetUndoBtn').classList.toggle('hidden', ui.sheetUndo.length === 0);
+
+  $('sheetCoreCards').innerHTML = CORE_CARDS.map(card => {
+    const val = Number(rec[card.key]) || 0;
+    let controls = '';
+    if (val > card.cap) {
+      controls = `
+        <button type="button" class="over-zero-btn" data-card-set="${card.key}" data-card-val="0">0</button>
+        <button type="button" class="over-step-btn" data-card-step="${card.key}" data-step="-1">−</button>
+        <span class="over-stepper-val tabular">${val}</span>
+        <button type="button" class="over-step-btn" data-card-step="${card.key}" data-step="1">+</button>`;
+    } else {
+      let btns = '';
+      for (let i = 0; i <= card.cap; i++) {
+        const cls = i === val ? (i === 0 ? 'tap-num-btn is-selected-zero' : 'tap-num-btn is-selected') : 'tap-num-btn';
+        btns += `<button type="button" class="${cls} tabular" data-card-set="${card.key}" data-card-val="${i}">${i}</button>`;
+      }
+      controls = `<div class="seg-grid ${card.cap === 3 ? 'cols-4' : 'cols-3'}">${btns}</div>
+        <button type="button" class="tap-plus-btn" data-card-step="${card.key}" data-step="1">+</button>`;
+    }
+    return `<div class="card-row" style="--card-accent:${card.accent};--card-fill:${card.hex}">
+      <div class="card-row-label"><span>${card.icon}</span><span>${card.label}</span></div>
+      <div class="card-controls-wrap">${controls}</div>
+    </div>`;
+  }).join('');
+
+  renderSheetExtras();
+  const next = findNextUnscored(student.id);
+  $('sheetNextBtn').textContent = next ? 'التالي ⬅' : 'إنهاء';
+}
+
+function renderSheetExtras() {
+  const rec = ui.sheetDraft;
+  const gVal = Number(rec.gold) || 0;
+  $('extraValGold').textContent = gVal > 0 ? String(gVal) : '—';
+  $('goldDecBtn').disabled = gVal === 0;
+
+  const dVal = Number(rec.dalil) || 0;
+  $('dalilUndoBtn').classList.toggle('hidden', dVal === 0);
+  $('extraValDalil').textContent = String(dVal);
+  $('extraValDalil').classList.toggle('hidden', dVal === 0);
+
+  const rVal = Number(rec.red) || 0;
+  $('extraValRed').textContent = String(rVal);
+  $('redManualHint').classList.toggle('hidden', rVal === 0);
+
+  const exCount = getExtrasCount(rec);
+  $('extrasSummaryBadge').textContent = String(exCount);
+  $('extrasSummaryBadge').classList.toggle('hidden', exCount === 0);
+  $('extrasSummaryBadge').classList.toggle('is-red', rVal > 0 && exCount === rVal);
+
+  const swList = rec.swaps || [];
+  $('swapSummaryBadge').textContent = String(swList.length);
+  $('swapSummaryBadge').classList.toggle('hidden', swList.length === 0);
+
+  const sd = ui.sheetSwapDraft;
+  const fromTypes = ['الذهبي', 'الصلاة', 'القرآن', 'المعرفة', 'التفوق', 'الفروسية'];
+  const toTypes = ['الصلاة', 'القرآن', 'المعرفة', 'التفوق', 'الفروسية', 'الذهبي'];
+  $('swapFromPills').innerHTML = fromTypes.map(t => `<button type="button" class="swap-pill ${sd.from === t ? 'is-from-active' : ''}" data-sf="${t}">${t}</button>`).join('');
+  $('swapToPills').innerHTML = toTypes.map(t => `<button type="button" class="swap-pill ${sd.to === t ? 'is-to-active' : ''}" data-st="${t}">${t}</button>`).join('');
+  const isGold = sd.from === 'الذهبي';
+  $('swapRuleBanner').textContent = isGold ? '🌟 كل 1 ذهبي ⟵ 1 من أي كرت' : 'قاعدة التبديل: كل 3 كروت ⟵ 1 كرت';
+  $('swapMultGrid').innerHTML = [1, 2, 3].map(m => `<button type="button" class="swap-mult-btn tabular ${sd.mult === m ? 'is-active' : ''}" data-sm="${m}">${isGold ? m : m * 3} ⟵ ${m}</button>`).join('');
+  $('swapsRecordedList').innerHTML = swList.map((sw, i) => `<div class="swap-item"><span class="tabular">${sw.give} ${escapeHtml(sw.from)} ⟵ ${sw.take} ${escapeHtml(sw.to)}</span><button type="button" class="btn-del-swap" data-del-sw="${i}">✕</button></div>`).join('');
+}
+
+function mutateDraft(fn, full = true) {
+  ui.sheetUndo.push(JSON.parse(JSON.stringify(ui.sheetDraft)));
+  if (ui.sheetUndo.length > 15) ui.sheetUndo.shift();
+  fn(ui.sheetDraft);
+  if (full) renderStudentSheet();
+  else renderSheetExtras();
+}
+
+function findNextUnscored(currentId) {
+  const ordered = getOrderedStudentsForHalaqa(ui.activeHalaqaId);
+  const sess = getSessionDoc(ui.activeHalaqaId, ui.activeDate);
+  const start = ordered.findIndex(s => s.id === currentId);
+  for (let i = 1; i < ordered.length; i++) {
+    const cand = ordered[(start + i) % ordered.length];
+    if (!sess?.records?.[cand.id]?.done) return cand;
+  }
+  return null;
+}
+
+async function commitSheetDraft() {
+  if (!ui.sheetStudentId || !ui.sheetDraft) return;
+  const student = state.students.find(s => s.id === ui.sheetStudentId);
+  if (!student) return;
+  const rec = { ...ui.sheetDraft, done: hasActivity(ui.sheetDraft) };
+  await saveStudentRecord(student.halaqaId, ui.activeDate, student.id, rec);
+}
+
+$('sheetCoreCards').addEventListener('click', (e) => {
+  const sBtn = e.target.closest('[data-card-set]');
+  if (sBtn) {
+    const k = sBtn.dataset.cardSet;
+    const v = Number(sBtn.dataset.cardVal);
+    mutateDraft(r => { r[k] = v; if (v > 0) r.present = true; });
+    return;
+  }
+  const stBtn = e.target.closest('[data-card-step]');
+  if (stBtn) {
+    const k = stBtn.dataset.cardStep;
+    const stp = Number(stBtn.dataset.step);
+    mutateDraft(r => { r[k] = Math.max(0, (r[k] || 0) + stp); if (r[k] > 0) r.present = true; });
+  }
+});
+
+$('sheetAttendanceBtn').addEventListener('click', () => {
+  mutateDraft(r => {
+    if (r.present) {
+      r.present = false; r.done = false;
+      CORE_KEYS.forEach(k => { r[k] = 0; });
+      r.gold = 0; r.dalil = 0; r.red = 0;
+    } else r.present = true;
+  });
+});
+
+$('sheetUndoBtn').addEventListener('click', () => {
+  if (ui.sheetUndo.length === 0) return;
+  ui.sheetDraft = ui.sheetUndo.pop();
+  $('dalilHintMsg').classList.add('hidden');
+  renderStudentSheet();
+});
+
+$('extrasDetails').addEventListener('click', (e) => {
+  const dl = e.target.closest('[data-dalil-op]');
+  if (dl) {
+    mutateDraft(r => {
+      if (dl.dataset.dalilOp === 'inc') {
+        r.dalil = (r.dalil || 0) + 1; r.present = true;
+        $('dalilHintMsg').textContent = 'تم تسجيل دليل الخير (يُحتسب 7 ذهبي في الدروع وفارس الشهر) ✓';
+        $('dalilHintMsg').classList.remove('hidden');
+      } else {
+        r.dalil = Math.max(0, (r.dalil || 0) - 1);
+        $('dalilHintMsg').classList.toggle('hidden', r.dalil === 0);
+      }
+    }, false);
+    return;
+  }
+  const ex = e.target.closest('[data-extra-op]');
+  if (ex) {
+    const k = ex.dataset.extraKey;
+    mutateDraft(r => {
+      r[k] = Math.max(0, (r[k] || 0) + (ex.dataset.extraOp === 'inc' ? 1 : -1));
+      if (r[k] > 0) r.present = true;
+    }, false);
+    return;
+  }
+  const sf = e.target.closest('[data-sf]');
+  if (sf) { ui.sheetSwapDraft.from = sf.dataset.sf; renderSheetExtras(); return; }
+  const st = e.target.closest('[data-st]');
+  if (st) { ui.sheetSwapDraft.to = st.dataset.st; renderSheetExtras(); return; }
+  const sm = e.target.closest('[data-sm]');
+  if (sm) { ui.sheetSwapDraft.mult = Number(sm.dataset.sm); renderSheetExtras(); return; }
+  const ds = e.target.closest('[data-del-sw]');
+  if (ds) { mutateDraft(r => { r.swaps.splice(Number(ds.dataset.delSw), 1); }, false); }
+});
+
+$('addSwapBtn').addEventListener('click', () => {
+  const sd = ui.sheetSwapDraft;
+  if (sd.from === sd.to) { $('swapErrorText').textContent = 'اختر نوعين مختلفين.'; return; }
+  $('swapErrorText').textContent = '';
+  const give = sd.from === 'الذهبي' ? sd.mult : sd.mult * 3;
+  mutateDraft(r => {
+    if (!Array.isArray(r.swaps)) r.swaps = [];
+    r.swaps.push({ id: String(Date.now()), from: sd.from, to: sd.to, mult: sd.mult, give, take: sd.mult });
+    r.present = true;
+  }, false);
+});
+
+$('sheetCloseBtn').addEventListener('click', () => $('studentSheet').close());
+$('sheetDoneBtn').addEventListener('click', async () => {
+  await commitSheetDraft();
+  $('studentSheet').close();
+});
+$('sheetNextBtn').addEventListener('click', async () => {
+  const curId = ui.sheetStudentId;
+  await commitSheetDraft();
+  const next = findNextUnscored(curId);
+  if (next) openStudentSheet(next.id);
+  else { $('studentSheet').close(); showToast('تم المرور على جميع الطلاب ✅'); }
+});
+
+// ==================== SUBMIT SESSION DIALOG ====================
+function openSubmitDialog() {
+  const hStudents = getOrderedStudentsForHalaqa(ui.activeHalaqaId);
+  const sess = getSessionDoc(ui.activeHalaqaId, ui.activeDate);
+  const ws = computeWeekStats(hStudents, sess, false);
+  const isSub = sess?.status === 'submitted';
+
+  $('submitDialogTitle').textContent = isSub ? 'ملخص الكروت المُرسَلة' : 'مراجعة وإرسال الكروت للإدارة';
+  $('submitDateLabel').textContent = formatArabicDate(ui.activeDate);
+  $('confirmSubmitBtn').classList.toggle('hidden', isSub);
+
+  $('reviewStatsGrid').innerHTML = `
+    <div class="kpi-box is-emerald"><div class="kpi-label">الحاضرون</div><div class="kpi-value tabular">${ws.presentCount}</div></div>
+    <div class="kpi-box ${ws.absentStudents.length ? 'is-amber' : ''}"><div class="kpi-label">الغائبون</div><div class="kpi-value tabular">${ws.absentStudents.length}</div></div>
+    <div class="kpi-box"><div class="kpi-label">إجمالي الكروت</div><div class="kpi-value tabular">${ws.coreSum}</div></div>
+    <div class="kpi-box ${ws.redSum ? 'is-red' : ''}"><div class="kpi-label">تنبيهات حمراء</div><div class="kpi-value tabular">${ws.redSum}</div></div>`;
+
+  const ex = [];
+  if (ws.dalilSum > 0) ex.push(`🤝 دليل الخير: ${ws.dalilSum}`);
+  if (ws.goldSum > 0) ex.push(`🌟 ذهبي: ${ws.goldSum}`);
+  $('reviewExtrasLine').textContent = ex.join(' • ');
+  $('reviewExtrasLine').classList.toggle('hidden', ex.length === 0);
+
+  $('absentListHeading').textContent = `الطلاب الغائبون (${ws.absentStudents.length})`;
+  $('absentListContainer').innerHTML = ws.absentStudents.length === 0
+    ? '<div class="empty-state all-done">جميع الطلاب حاضرون ✅</div>'
+    : ws.absentStudents.map(s => `<div class="ledger-row"><span class="roster-name">${escapeHtml(s.name)}</span><button type="button" class="btn-zero-present" data-rescue="${s.id}">حاضر (0)</button></div>`).join('');
+
+  $('submitDialog').showModal();
+}
+els.openSubmitBtn.addEventListener('click', openSubmitDialog);
+els.openSummaryChipBtn.addEventListener('click', openSubmitDialog);
+$('submitCloseBtn').addEventListener('click', () => $('submitDialog').close());
+$('absentListContainer').addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-rescue]');
+  if (!b) return;
+  await saveStudentRecord(ui.activeHalaqaId, ui.activeDate, b.dataset.rescue, { ...emptyRecord(), present: true, done: true });
+  openSubmitDialog();
+});
+$('confirmSubmitBtn').addEventListener('click', async () => {
+  const docId = `${ui.activeHalaqaId}__${ui.activeDate}`;
+  const nowIso = new Date().toISOString();
+  try {
+    await setDoc(doc(db, 'sessions', docId), {
+      termId: state.termId,
+      halaqaId: ui.activeHalaqaId,
+      weekIso: ui.activeDate,
+      status: 'submitted',
+      submittedAt: nowIso,
+      updatedAt: nowIso,
+      updatedBy: state.member?.displayName || state.user?.email || '',
+      updatedByEmail: state.emailKey
+    }, { merge: true });
+    $('submitDialog').close();
+    showToast('تم إرسال الكروت للإدارة ✅');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `sessions/${docId}`);
+    showToast('تعذر الإرسال', true);
+  }
+});
+$('copySummaryBtn').addEventListener('click', () => {
+  const h = getHalaqaById(ui.activeHalaqaId);
+  const hStudents = getOrderedStudentsForHalaqa(ui.activeHalaqaId);
+  const sess = getSessionDoc(ui.activeHalaqaId, ui.activeDate);
+  const ws = computeWeekStats(hStudents, sess, false);
+  const lines = [`📋 ملخص الإدارة — حلقة ${h?.name || ''}`, `📅 ${formatArabicDate(ui.activeDate)}`, `الحضور: ${ws.presentCount}/${hStudents.length} | المتوسط: ${ws.avgCore.toFixed(1)} | الكروت: ${ws.coreSum}`];
+  if (ws.absentStudents.length > 0) lines.push(`الغائبون: ${ws.absentStudents.map(s => s.name).join('، ')}`);
+  copyText(lines.join('\n'), $('submitDialog'), (ok) => showToast(ok ? 'تم نسخ ملخص الإدارة ✓' : 'تعذر النسخ', !ok));
+});
+
+// ==================== HALAQA SETTINGS HUB & SUB-SCREENS ====================
+function renderHalaqaView() {
+  const sec = ui.halaqaSection;
+  els.halaqaHubSection.classList.toggle('hidden', sec !== 'hub');
+  els.halaqaStatsSection.classList.toggle('hidden', sec !== 'stats');
+  els.halaqaRosterSection.classList.toggle('hidden', sec !== 'roster');
+  els.halaqaShieldsSection.classList.toggle('hidden', sec !== 'shields');
+  els.halaqaWeeksSection.classList.toggle('hidden', sec !== 'weeks');
+
+  if (sec === 'hub') renderHalaqaHub();
+  else if (sec === 'stats') renderHalaqaStats();
+  else if (sec === 'roster') renderHalaqaRoster();
+  else if (sec === 'shields') renderHalaqaShields();
+  else if (sec === 'weeks') renderHalaqaWeeks();
+}
+
+function renderHalaqaHub() {
+  const hid = ui.activeHalaqaId;
+  const hStudentsAll = getStudentsForHalaqa(hid, true);
+  const hStudents = hStudentsAll.filter(s => !s.archived);
+  const hSessions = getSessionsForHalaqa(hid);
+  const hist = computeHalaqaHistory(hStudentsAll, hSessions, dateCtx);
+  const elig = hStudents.filter(s => getStudentState(s).isEligibleForNextShield).length;
+
+  els.hubSnapshot.innerHTML = `<span class="tabular">👥 ${hStudents.length} طالباً</span> · <span class="tabular">📊 المتوسط: ${hist.overallAvg.toFixed(1)}</span> · <span class="tabular">${elig > 0 ? `${elig} مؤهّل لدرع` : '✅ لا توجد دروع معلّقة'}</span>`;
+  els.hubRosterSub.textContent = `${hStudents.length} طالباً · ترتيب، تعديل وإضافة`;
+  els.hubWeeksSub.textContent = `${hSessions.length} أسبوع مسجّل`;
+  els.hubShieldsBadge.textContent = String(elig);
+  els.hubShieldsBadge.classList.toggle('hidden', elig === 0);
+  els.hubShieldsTile.classList.toggle('is-alert', elig > 0);
+  els.hubShieldsSub.textContent = elig > 0 ? `${elig} بانتظار تأكيد التسليم` : 'متابعة تقدم الدروع';
+
+  // Role switchers strictly inside Settings!
+  const accessible = getAccessibleHalaqas();
+  const showRoleCard = state.member?.isAdmin || state.member?.isManager || accessible.length > 1;
+  els.hubRoleCard.classList.toggle('hidden', !showRoleCard);
+  els.hubHalaqaPickerWrap.classList.toggle('hidden', accessible.length <= 1);
+  if (accessible.length > 1) {
+    els.hubHalaqaSelect.innerHTML = accessible.map(h => `<option value="${h.id}" ${h.id === hid ? 'selected' : ''}>حلقة ${escapeHtml(h.name)}</option>`).join('');
+  }
+  const roleBtns = [];
+  if (state.member?.isAdmin) roleBtns.push(`<button type="button" class="btn-role-admin" data-go-mode="admin">🔄 وضع الإداري</button>`);
+  if (state.member?.isManager) roleBtns.push(`<button type="button" class="btn-role-manager" data-go-mode="manager">👑 لوحة المدير</button>`);
+  els.hubRoleButtons.innerHTML = roleBtns.join('');
+}
+
+els.hubHalaqaSelect.addEventListener('change', (e) => {
+  ui.activeHalaqaId = e.target.value;
+  renderHalaqaHub();
+});
+els.hubRoleButtons.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-go-mode]');
+  if (b) setMode(b.dataset.goMode);
+});
+els.halaqaHubSection.addEventListener('click', (e) => {
+  const tile = e.target.closest('[data-hub-nav]');
+  if (tile) setMode('halaqa', tile.dataset.hubNav);
+});
+
+function renderHalaqaStats() {
+  const hid = ui.activeHalaqaId;
+  const hStudentsAll = getStudentsForHalaqa(hid, true);
+  const hStudents = hStudentsAll.filter(s => !s.archived);
+  const hist = computeHalaqaHistory(hStudentsAll, getSessionsForHalaqa(hid), dateCtx);
+  const avg = hist.overallAvg;
+
+  let stText = 'بانتظار البيانات', stCls = 'avg-status-pill is-ideal', verdict = 'سجّل أول جلسة ليبدأ قياس المتوسط (4.5 – 5.8).';
+  if (hist.totalAttendances > 0) {
+    if (avg < 4.5) { stText = 'تحت الحد'; stCls = 'avg-status-pill is-low'; verdict = `المتوسط التراكمي (${avg.toFixed(1)}) أقل من الحد المطلوب (4.5).`; }
+    else if (avg > 5.8) { stText = 'فوق الحد'; stCls = 'avg-status-pill is-high'; verdict = `المتوسط التراكمي (${avg.toFixed(1)}) أعلى من الحد المطلوب (5.8).`; }
+    else { stText = 'ضمن الحد المثالي'; stCls = 'avg-status-pill is-ideal'; verdict = `ممتاز! المتوسط التراكمي (${avg.toFixed(1)}) ضمن النطاق المثالي (4.5 – 5.8).`; }
+  }
+  els.avgStatusPill.textContent = stText;
+  els.avgStatusPill.className = stCls;
+  els.avgKpiGrid.innerHTML = `
+    <div class="kpi-box is-emerald"><div class="kpi-label">المتوسط التراكمي العام</div><div class="kpi-value tabular">${avg.toFixed(1)}</div><div class="panel-meta tabular">${hist.totalAttendances} حضور</div></div>
+    <div class="kpi-box"><div class="kpi-label">متوسط ${formatMonthLabel(dateCtx.currentMonthKey)}</div><div class="kpi-value tabular">${hist.currentMonth.attendances ? hist.currentMonth.avgCore.toFixed(1) : '—'}</div><div class="panel-meta tabular">${hist.currentMonth.attendances} حضور</div></div>`;
+  const markerPct = Math.max(2, Math.min(98, (avg / 10) * 100));
+  els.avgGaugeWrap.innerHTML = `<div class="avg-gauge-track"><div class="avg-zone is-low"></div><div class="avg-zone is-ideal"></div><div class="avg-zone is-high"></div>${hist.totalAttendances ? `<div class="avg-gauge-marker" style="left:${markerPct.toFixed(1)}%"></div>` : ''}</div><div class="avg-gauge-labels tabular" dir="ltr"><span>0</span><span>4.5</span><span>5.8</span><span>10</span></div><p class="panel-meta" style="text-align:center;color:var(--ink);font-weight:700;margin-top:4px">${verdict}</p>`;
+
+  const series = hist.weeklySeries;
+  if (series.length === 0) {
+    els.weeklyAvgChartWrap.innerHTML = '<div class="empty-state" style="border:0;background:transparent">لا توجد جلسات بعد</div>';
+  } else {
+    const W = 340, H = 156, padL = 30, padR = 12, padT = 24, padB = 26;
+    const plotW = W - padL - padR, plotH = H - padT - padB;
+    const maxV = Math.max(9, Math.ceil(Math.max(...series.map(d => d.avg), avg, 6) + 1));
+    const yOf = v => padT + plotH - (v / maxV) * plotH;
+    const stepW = plotW / series.length, barW = Math.min(34, Math.max(18, stepW * 0.56));
+    const bars = series.map((d, i) => {
+      const bh = Math.max(4, (d.avg / maxV) * plotH), x = padL + i * stepW + (stepW - barW) / 2, y = padT + plotH - bh;
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="#065F46" opacity="${d.iso === ui.activeDate ? '1' : '0.8'}" /><text x="${(x + barW / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">${d.avg.toFixed(1)}</text><text x="${(x + barW / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" font-size="12" fill="#475569">${d.label}</text>`;
+    }).join('');
+    els.weeklyAvgChartWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block"><rect x="${padL}" y="${yOf(5.8).toFixed(1)}" width="${plotW}" height="${Math.max(2, yOf(4.5) - yOf(5.8)).toFixed(1)}" fill="#10b981" fill-opacity="0.2" /><line x1="${padL}" y1="${yOf(avg).toFixed(1)}" x2="${W - padR}" y2="${yOf(avg).toFixed(1)}" stroke="#b45309" stroke-width="1.5" stroke-dasharray="4 3" /><text x="${padL - 4}" y="${(yOf(avg) + 4).toFixed(1)}" text-anchor="end" font-size="12" font-weight="700" fill="#b45309">${avg.toFixed(1)}</text>${bars}</svg>`;
+  }
+
+  // 6-shield distribution
+  const buckets = new Map([[0, []], [1, []], [2, []], [3, []], [4, []], [5, []], [6, []]]);
+  hStudents.forEach(s => buckets.get(getStudentState(s).shieldIndex).push(s.name));
+  const total = hStudents.length;
+  els.shieldDistList.innerHTML = [{ idx: 0, name: 'بدون درع', color: '#64748b' }, ...SHIELD_DEFS].map(lv => {
+    const names = (buckets.get(lv.idx) || []).sort((a, b) => a.localeCompare(b, 'ar'));
+    const cnt = names.length, pct = total ? Math.round((cnt / total) * 100) : 0;
+    return `<details class="shield-dist-item"><summary><div class="rank-row-top"><span class="rank-name">${lv.idx ? `${lv.idx}. ` : ''}${lv.name}</span><span class="rank-val tabular" style="color:${lv.color}">${cnt} (${pct}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:${cnt ? Math.max(6, pct) : 0}%;--bar-color:${lv.color}"></div></div></summary><div class="shield-dist-names">${cnt ? escapeHtml(names.join('، ')) : 'لا يوجد طلاب حالياً.'}</div></details>`;
+  }).join('');
+
+  // Overall top & فارس الشهر
+  const overallTop = computeDenseTiedGroups(hStudents.map(s => ({ name: s.name, score: getStudentState(s).rankTotal })), 1)[0];
+  els.overallTopBox.innerHTML = overallTop
+    ? `<div class="champion-box-label">الأعلى في المجمل الكلي ${overallTop.isTied ? '(مكرر)' : ''}</div><div class="champion-names">🥇 ${escapeHtml(overallTop.names.join('، '))}</div><div class="champion-meta tabular">${overallTop.score} كرت تراكمي</div>`
+    : `<div class="champion-box-label">الأعلى في المجمل الكلي</div><div class="champion-names">—</div>`;
+
+  const cmTop = hist.currentMonth.top5[0];
+  els.currentMonthChampBox.innerHTML = cmTop
+    ? `<div class="champion-box-label">فارس شهر ${formatMonthLabel(dateCtx.currentMonthKey, true)} ${cmTop.isTied ? '(مكرر)' : ''}</div><div class="champion-names">🏆 ${escapeHtml(cmTop.names.join('، '))}</div><div class="champion-meta tabular">${cmTop.score} كرت (شاملاً دليل الخير ×7)</div>`
+    : `<div class="champion-box-label">فارس شهر ${formatMonthLabel(dateCtx.currentMonthKey, true)}</div><div class="champion-names">لم تُسجّل جلسات بعد</div>`;
+
+  els.pastMonthsWrap.classList.toggle('hidden', hist.pastMonthKeys.length === 0);
+  els.pastMonthsList.innerHTML = hist.pastMonthKeys.map(ym => {
+    const f = hist.monthlyResults[ym]?.top5?.[0];
+    return `<div class="past-month-row"><span>${formatMonthLabel(ym, true)}</span><span class="tabular">${f ? escapeHtml(`${f.names.join('، ')} (${f.score})`) : '—'}</span></div>`;
+  }).join('');
+
+  renderLeaderboard(hist);
+}
+
+function renderLeaderboard(hist) {
+  els.rankModeAllBtn.setAttribute('aria-pressed', String(ui.rankMode === 'all'));
+  els.rankModeMonthBtn.setAttribute('aria-pressed', String(ui.rankMode === 'month'));
+  els.rankModeWeekBtn.setAttribute('aria-pressed', String(ui.rankMode === 'week'));
+  els.rankModeAvgBtn.setAttribute('aria-pressed', String(ui.rankMode === 'avg'));
+
+  const hStudents = getStudentsForHalaqa(ui.activeHalaqaId, false);
+  const sess = getSessionDoc(ui.activeHalaqaId, ui.activeDate);
+  const notes = {
+    all: 'الترتيب التراكمي الكلي (الدروع + الرصيد الحالي).',
+    month: `سباق فارس شهر ${formatMonthLabel(dateCtx.currentMonthKey)} (شاملاً دليل الخير ×7).`,
+    week: `نتائج ${formatSaturdayLabel(ui.activeDate, dateCtx)} (الكروت الأساسية).`,
+    avg: 'متوسط الطالب في الجلسات التي حضرها فقط (الأساسية + الذهبي العادي).'
+  };
+  els.leaderboardNote.textContent = notes[ui.rankMode] || '';
+
+  const rows = hStudents.map(s => {
+    const st = getStudentState(s);
+    const ag = hist.studentAvgAgg[s.id] || { attended: 0, totalWithGold: 0 };
+    const pAvg = ag.attended ? ag.totalWithGold / ag.attended : 0;
+    let val = st.rankTotal, label = `${val} كرت`;
+    if (ui.rankMode === 'month') { val = hist.currentMonth.scoreItems.find(x => x.id === s.id)?.score || 0; label = `${val} كرت`; }
+    else if (ui.rankMode === 'week') { const rec = sess?.records?.[s.id]; val = rec?.present ? getCoreTotal(rec) : 0; label = `${val} كرت`; }
+    else if (ui.rankMode === 'avg') { val = pAvg; label = ag.attended ? `${pAvg.toFixed(1)} / جلسة` : '—'; }
+    return { name: s.name, shield: st.shieldName, val, label, pAvg, attended: ag.attended };
+  }).sort((a, b) => b.val - a.val || a.name.localeCompare(b.name, 'ar'));
+
+  const maxV = Math.max(1, rows[0]?.val || 1);
+  const medals = ['🥇', '🥈', '🥉'];
+  els.leaderboardList.innerHTML = rows.map((r, i) => `
+    <div class="rank-row">
+      <div class="rank-row-top">
+        <div class="rank-name-wrap"><span class="rank-pos tabular">${i < 3 && r.val > 0 ? medals[i] : i + 1}</span><span class="rank-name">${escapeHtml(r.name)}${r.shield ? ` <span class="shield-tag">🛡️ ${escapeHtml(r.shield)}</span>` : ''}</span></div>
+        <span class="rank-val tabular">${r.label}</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" style="width:${r.val > 0 ? Math.max(6, Math.round((r.val / maxV) * 100)) : 0}%"></div></div>
+      <span class="panel-meta tabular">${r.attended ? `متوسطه في جلساته: ${r.pAvg.toFixed(1)} (${r.attended} حضور)` : 'لم يُسجّل له حضور بعد'}</span>
+    </div>`).join('');
+}
+
+[els.rankModeAllBtn, els.rankModeMonthBtn, els.rankModeWeekBtn, els.rankModeAvgBtn].forEach((b, i) => {
+  b.addEventListener('click', () => {
+    ui.rankMode = ['all', 'month', 'week', 'avg'][i];
+    renderHalaqaStats();
+  });
+});
+
+function renderHalaqaRoster() {
+  const hid = ui.activeHalaqaId;
+  const h = getHalaqaById(hid);
+  const active = getOrderedStudentsForHalaqa(hid);
+  const archived = getStudentsForHalaqa(hid, true).filter(s => s.archived);
+
+  els.rosterSortAlphaBtn.setAttribute('aria-pressed', String(h?.sortMode !== 'custom'));
+  els.rosterSortCustomBtn.setAttribute('aria-pressed', String(h?.sortMode === 'custom'));
+  els.halaqaStudentsMeta.textContent = `${active.length} طالباً · ${h?.teacherName || ''} — المس أي طالب للتعديل`;
+
+  const q = normalizeArabic(ui.rosterFilter);
+  const filtered = active.filter(s => !q || normalizeArabic(s.name).includes(q));
+  const showArrows = h?.sortMode === 'custom' && !q;
+
+  els.halaqaRosterList.innerHTML = filtered.length === 0
+    ? '<div class="empty-state">لا يوجد طالب مطابق</div>'
+    : filtered.map((s, idx) => {
+        const st = getStudentState(s);
+        const req = st.nextShield ? `المطلوب: ${st.missingUnits}` : 'المطلوب: مكتمل';
+        return `<div class="roster-row-wrap">
+          ${showArrows ? `<div class="reorder-btns"><button type="button" class="btn-move-order" data-mv-dir="up" data-mv-id="${s.id}" ${idx === 0 ? 'disabled' : ''}>▲</button><button type="button" class="btn-move-order" data-mv-dir="down" data-mv-id="${s.id}" ${idx === filtered.length - 1 ? 'disabled' : ''}>▼</button></div>` : ''}
+          <button type="button" class="roster-btn" data-edit-sid="${s.id}">
+            <span class="roster-info">
+              <span class="roster-name-line"><span class="roster-name">${escapeHtml(s.name)}</span><span class="shield-tag">${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}</span></span>
+              <span class="roster-balance-line"><span class="tabular">معه: ${st.pocketCore}</span><span class="tabular" style="color:var(--primary)">· ${req}</span>${st.isEligibleForNextShield ? '<span class="extra-mini is-eligible">مؤهّل لدرع</span>' : ''}${st.pool.gold > 0 ? `<span class="extra-mini is-gold tabular">ذهبي ${st.pool.gold}</span>` : ''}</span>
+            </span>
+            <span class="edit-chip">تعديل</span>
+          </button>
+        </div>`;
+      }).join('');
+
+  els.archivedStudentsDetails.classList.toggle('hidden', archived.length === 0);
+  els.archivedCountBadge.textContent = String(archived.length);
+  els.archivedStudentsList.innerHTML = archived.map(s => `<div class="ledger-row"><span class="roster-name">${escapeHtml(s.name)}</span><button type="button" class="btn-zero-present" data-restore-sid="${s.id}">استعادة</button></div>`).join('');
+}
+
+els.rosterSortAlphaBtn.addEventListener('click', async () => {
+  await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'alpha' }, { merge: true });
+});
+els.rosterSortCustomBtn.addEventListener('click', async () => {
+  const orderedIds = getOrderedStudentsForHalaqa(ui.activeHalaqaId).map(s => s.id);
+  await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'custom', studentOrder: orderedIds }, { merge: true });
+});
+els.halaqaStudentFilter.addEventListener('input', (e) => { ui.rosterFilter = e.target.value; renderHalaqaRoster(); });
+els.halaqaRosterList.addEventListener('click', async (e) => {
+  const mv = e.target.closest('[data-mv-dir]');
+  if (mv) {
+    const ids = getOrderedStudentsForHalaqa(ui.activeHalaqaId).map(s => s.id);
+    const pos = ids.indexOf(mv.dataset.mvId);
+    const swapPos = mv.dataset.mvDir === 'up' ? pos - 1 : pos + 1;
+    if (pos < 0 || swapPos < 0 || swapPos >= ids.length) return;
+    [ids[pos], ids[swapPos]] = [ids[swapPos], ids[pos]];
+    await setDoc(doc(db, 'halaqas', ui.activeHalaqaId), { sortMode: 'custom', studentOrder: ids }, { merge: true });
+    return;
+  }
+  const ed = e.target.closest('[data-edit-sid]');
+  if (ed) openEditStudentDialog(ed.dataset.editSid);
+});
+els.archivedStudentsList.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-restore-sid]');
+  if (!b) return;
+  await setDoc(doc(db, 'students', b.dataset.restoreSid), { archived: false, updatedAt: new Date().toISOString() }, { merge: true });
+  showToast('تمت استعادة الطالب للقائمة ✓');
+});
+
+function renderHalaqaShields() {
+  const items = getStudentsForHalaqa(ui.activeHalaqaId, false).map(s => ({ s, st: getStudentState(s) }));
+  const eligible = items.filter(x => x.st.isEligibleForNextShield && x.st.nextShield);
+
+  els.eligibleShieldsCard.classList.toggle('hidden', eligible.length === 0);
+  els.eligibleShieldsList.innerHTML = eligible.map(({ s, st }) => `
+    <div class="ledger-row" style="background:var(--surface);flex-direction:column;align-items:stretch;gap:6px">
+      <div class="rank-row-top"><span class="roster-name">${escapeHtml(s.name)}</span><span class="extra-mini is-eligible">مؤهّل لـ ${escapeHtml(st.nextShield.name)}</span></div>
+      <button type="button" class="btn-primary-flex" style="min-height:40px;font-size:13px" data-redeem-sid="${s.id}">✓ تم التبديل واستلام الدرع</button>
+    </div>`).join('');
+
+  items.sort((a, b) => (b.st.isEligibleForNextShield - a.st.isEligibleForNextShield) || (b.st.progressPct - a.st.progressPct));
+  els.shieldProgressList.innerHTML = items.map(({ s, st }) => `
+    <div class="shield-prog-item">
+      <div class="rank-row-top">
+        <span class="rank-name">${escapeHtml(s.name)} <span class="shield-tag">${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}</span></span>
+        <span class="rank-val tabular" style="font-size:12px">${!st.nextShield ? '👑 القمة!' : (st.isEligibleForNextShield ? 'مؤهّل الآن' : `المطلوب: ${st.missingUnits} لـ ${st.nextShield.name}`)}</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill" style="width:${st.nextShield ? st.progressPct : 100}%;--bar-color:${st.isEligibleForNextShield ? '#d97706' : '#065F46'}"></div></div>
+      ${st.canUpgradeViaManualSwap ? `<p class="panel-meta" style="color:#b45309;font-weight:700">يمكن الترقية لـ ${escapeHtml(st.nextShield.name)} بمقايضة 3 ⟵ 1 يدوياً</p>` : ''}
+    </div>`).join('');
+}
+els.eligibleShieldsList.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-redeem-sid]');
+  if (b) openRedeemDialog(b.dataset.redeemSid);
+});
+
+function renderHalaqaWeeks() {
+  const hStudents = getStudentsForHalaqa(ui.activeHalaqaId, false);
+  els.pastWeeksList.innerHTML = getPastWeeksList().map(iso => {
+    const sess = getSessionDoc(ui.activeHalaqaId, iso);
+    const ws = computeWeekStats(hStudents, sess, false);
+    const chip = sess?.status === 'submitted' ? '<span class="week-status-chip is-sent">✅ أُرسلت</span>' : (ws.doneCount ? '<span class="week-status-chip is-draft">لم تُرسل</span>' : '<span class="week-status-chip">فارغ</span>');
+    return `<button type="button" class="week-log-btn" data-open-week="${iso}"><span class="week-log-info"><span class="week-log-date tabular">${formatSaturdayLabel(iso, dateCtx)}</span><span class="week-log-sub tabular">تم ${ws.doneCount} / ${hStudents.length} · متوسط ${ws.avgCore.toFixed(1)}</span></span>${chip}</button>`;
+  }).join('');
+}
+els.pastWeeksList.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-open-week]');
+  if (!b) return;
+  ui.activeDate = b.dataset.openWeek;
+  setMode('teacher');
+});
+
+// ==================== SHIELD HANDOVER LEDGER (Non-Blocking!) ====================
+function openRedeemDialog(sid) {
+  const student = state.students.find(s => s.id === sid);
+  if (!student) return;
+  const st = getStudentState(student);
+  if (!st.nextShield) { showToast('الطالب حاصل على أعلى درع بالفعل'); return; }
+  ui.redeemStudentId = sid;
+  ui.redeemUseGold = st.goldDeficitCover || 0;
+  renderRedeemDialog();
+  $('redeemDialog').showModal();
+}
+
+function renderRedeemDialog() {
+  const student = state.students.find(s => s.id === ui.redeemStudentId);
+  if (!student) return;
+  const st = getStudentState(student);
+  const next = st.nextShield;
+  const h = getHalaqaById(student.halaqaId);
+  $('redeemDialogSub').textContent = `${student.name} — حلقة ${h?.name || ''} ⟵ ${next.name}`;
+
+  const missingDirect = !st.isEligibleForNextShield && !st.canUpgradeViaManualSwap;
+  const syncWarn = missingDirect
+    ? `<div class="upgrade-banner">تنبيه: الرصيد المسجّل حالياً قد ينقصه بعض الكروت لأن الأستاذ لم يزامن كروت اليوم بعد — يمكنك إتمام التسليم الآن وسيُسوّى الرصيد تلقائياً عند مزامنة الأستاذ!</div>`
+    : '';
+
+  $('redeemDialogBody').innerHTML = `
+    ${syncWarn}
+    <p class="panel-meta">الكروت المطلوبة لدرع <strong>${escapeHtml(next.name)}</strong> (ستُخصم من الطالب وتعود لمخزون المسجد تلقائياً):</p>
+    <div class="req-boxes-5">
+      ${CORE_CARDS.map(c => {
+        const have = st.pool[c.key] || 0;
+        const need = next.req[c.key] || 0;
+        return `<div class="req-box ${have >= need ? 'is-met' : 'is-missing'}"><span>${c.icon}</span><span class="tabular">${have}/${need}</span></div>`;
+      }).join('')}
+    </div>
+    <div class="extra-row">
+      <div class="extra-row-info">
+        <div class="extra-row-title">🌟 كرت ذهبي استُخدم للتعويض</div>
+        <div class="extra-row-hint">اختياري — لإرجاع كل نوع كرت لمكانه الصحيح في المخزون</div>
+      </div>
+      <div class="extra-stepper">
+        <button type="button" class="stepper-btn" id="rdmGoldDec">−</button>
+        <span class="stepper-val tabular">${ui.redeemUseGold}</span>
+        <button type="button" class="stepper-btn is-plus-gold" id="rdmGoldInc">+</button>
+      </div>
+    </div>
+  `;
+  $('rdmGoldDec').onclick = () => { ui.redeemUseGold = Math.max(0, ui.redeemUseGold - 1); renderRedeemDialog(); };
+  $('rdmGoldInc').onclick = () => { ui.redeemUseGold = Math.min(10, ui.redeemUseGold + 1); renderRedeemDialog(); };
+}
+
+$('redeemCloseBtn').addEventListener('click', () => $('redeemDialog').close());
+$('redeemCancelBtn').addEventListener('click', () => $('redeemDialog').close());
+$('redeemConfirmBtn').addEventListener('click', async () => {
+  const student = state.students.find(s => s.id === ui.redeemStudentId);
+  if (!student) return;
+  const st = getStudentState(student);
+  const next = st.nextShield;
+  if (!next || st.redeemedShieldIndices.has(next.idx)) {
+    $('redeemDialog').close();
+    showToast('تم تسليم هذا الدرع مسبقاً');
+    return;
+  }
+
+  // Exact deducted cards returned to Mosque Warehouse
+  const deducted = emptyPool();
+  let goldLeft = ui.redeemUseGold;
+  CORE_KEYS.forEach(k => {
+    const need = next.req[k] || 0;
+    const have = st.pool[k] || 0;
+    if (goldLeft > 0 && have < need) {
+      const cover = Math.min(goldLeft, need - have);
+      deducted[k] = need - cover;
+      goldLeft -= cover;
+    } else {
+      deducted[k] = need;
+    }
+  });
+  deducted.gold = (next.goldReq || 0) + ui.redeemUseGold;
+
+  const entryId = `ldg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+  try {
+    await setDoc(doc(db, 'ledger', entryId), {
+      id: entryId,
+      termId: state.termId,
+      halaqaId: student.halaqaId,
+      studentId: student.id,
+      studentName: student.name,
+      type: 'shield_redeem',
+      shieldIndex: next.idx,
+      shieldName: next.name,
+      deducted,
+      added: emptyPool(),
+      reversed: false,
+      createdAt: new Date().toISOString(),
+      createdBy: state.member?.displayName || state.user?.email || '',
+      createdByEmail: state.emailKey
+    });
+    $('redeemDialog').close();
+    showToast(`✓ تم تسليم درع «${next.name}» لـ ${student.name} وإعادة الكروت للمخزون`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `ledger/${entryId}`);
+    showToast('تعذر حفظ العملية', true);
+  }
+});
+
+// ==================== ADMIN TABLE MODE (🟣 وضع الإداري) ====================
+function renderAdminView() {
+  els.adminTabEligibleBtn.setAttribute('aria-pressed', String(ui.adminTab === 'eligible'));
+  els.adminTabSwapBtn.setAttribute('aria-pressed', String(ui.adminTab === 'swap'));
+  els.adminTabInvBtn.setAttribute('aria-pressed', String(ui.adminTab === 'inv'));
+  els.adminEligiblePanel.classList.toggle('hidden', ui.adminTab !== 'eligible');
+  els.adminSwapPanel.classList.toggle('hidden', ui.adminTab !== 'swap');
+  els.adminInvPanel.classList.toggle('hidden', ui.adminTab !== 'inv');
+
+  if (ui.adminTab === 'eligible') renderAdminEligible();
+  else if (ui.adminTab === 'swap') renderAdminSwap();
+  else renderWarehousePanel(els.adminInvContainer);
+}
+
+[els.adminTabEligibleBtn, els.adminTabSwapBtn, els.adminTabInvBtn].forEach((b, i) => {
+  b.addEventListener('click', () => { ui.adminTab = ['eligible', 'swap', 'inv'][i]; renderAdminView(); });
+});
+
+function renderAdminEligible() {
+  const active = state.students.filter(s => !s.archived);
+  const eligible = active.map(s => ({ s, st: getStudentState(s) })).filter(x => x.st.isEligibleForNextShield && x.st.nextShield);
+
+  const prep = {};
+  eligible.forEach(({ st }) => { prep[st.nextShield.name] = (prep[st.nextShield.name] || 0) + 1; });
+  els.adminPrepSummary.textContent = eligible.length ? `جهّز على طاولتك ${eligible.length} درعاً جاهزاً للتسليم:` : 'لا يوجد طلاب مؤهّلون لدرع الآن.';
+  els.adminPrepChips.innerHTML = Object.entries(prep).map(([nm, cnt]) => `<span class="prep-chip tabular">${cnt} ${escapeHtml(nm)}</span>`).join('');
+
+  els.adminEligibleList.innerHTML = eligible.length === 0
+    ? '<div class="empty-state">يمكنك استخدام «بحث وتبديل» للبحث عن أي طالب في المسجد وتبديل كروته أو تسليم درعه مباشرةً.</div>'
+    : eligible.map(({ s, st }) => {
+        const h = getHalaqaById(s.halaqaId);
+        return `<div class="ledger-row" style="flex-direction:column;align-items:stretch;gap:7px">
+          <div class="rank-row-top">
+            <span class="roster-name">${escapeHtml(s.name)} <span class="shield-tag">· ${escapeHtml(h?.name || '')}</span></span>
+            <span class="extra-mini is-eligible">⟵ ${escapeHtml(st.nextShield.name)}</span>
+          </div>
+          <button type="button" class="btn-indigo-full" style="min-height:40px;font-size:13px" data-adm-deliver="${s.id}">✓ تسليم الدرع وإعادة الكروت</button>
+        </div>`;
+      }).join('');
+
+  const recent = [...state.ledger].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || '')).slice(0, 10);
+  els.adminRecentLedger.innerHTML = recent.length === 0
+    ? '<div class="empty-state">لا توجد عمليات مسجّلة اليوم</div>'
+    : recent.map(e => {
+        const desc = e.type === 'shield_redeem'
+          ? `تسليم درع ${escapeHtml(e.shieldName || '')}`
+          : 'تبديل كروت';
+        return `<div class="ledger-row ${e.reversed ? 'is-reversed' : ''}">
+          <span class="roster-info"><span class="roster-name" style="font-size:14px">${escapeHtml(e.studentName || '')}</span><span class="panel-meta">${desc} · ${escapeHtml(e.createdBy || '')}</span></span>
+          ${e.reversed ? '<span class="shield-tag">تم التراجع</span>' : `<button type="button" class="btn-undo-ledger" data-undo-ldg="${e.id}">↩ تراجع</button>`}
+        </div>`;
+      }).join('');
+}
+
+els.adminEligibleList.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-adm-deliver]');
+  if (b) openRedeemDialog(b.dataset.admDeliver);
+});
+els.adminRecentLedger.addEventListener('click', async (e) => {
+  const b = e.target.closest('[data-undo-ldg]');
+  if (!b) return;
+  try {
+    await setDoc(doc(db, 'ledger', b.dataset.undoLdg), { reversed: true }, { merge: true });
+    showToast('تم التراجع عن العملية وإرجاع الأرصدة والمخزون ↩');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `ledger/${b.dataset.undoLdg}`);
+  }
+});
+
+function renderAdminSwap() {
+  const q = normalizeArabic(ui.adminSearch);
+  const allActive = state.students.filter(s => !s.archived).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const results = q ? allActive.filter(s => normalizeArabic(s.name).includes(q)) : allActive.slice(0, 10);
+
+  els.adminSearchResults.innerHTML = results.length === 0
+    ? '<div class="empty-state">لا يوجد طالب مطابق</div>'
+    : results.slice(0, 15).map(s => {
+        const h = getHalaqaById(s.halaqaId);
+        const st = getStudentState(s);
+        return `<button type="button" class="roster-btn ${s.id === ui.adminSelectedStudentId ? 'is-selected' : ''}" data-adm-pick="${s.id}">
+          <span class="roster-info">
+            <span class="roster-name-line"><span class="roster-name">${escapeHtml(s.name)}</span><span class="shield-tag">· ${escapeHtml(h?.name || '')}</span></span>
+            <span class="roster-balance-line"><span>${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}</span><span>· معه: ${st.pocketCore}</span>${st.isEligibleForNextShield ? '<span class="extra-mini is-eligible">مؤهّل لدرع</span>' : ''}</span>
+          </span>
+          <span class="edit-chip" style="color:#3730a3">اختيار</span>
+        </button>`;
+      }).join('');
+
+  const sel = state.students.find(s => s.id === ui.adminSelectedStudentId);
+  if (!sel) { els.adminSelectedStudentCard.classList.add('hidden'); return; }
+  const st = getStudentState(sel);
+  const h = getHalaqaById(sel.halaqaId);
+  const next = st.nextShield;
+  const isGold = ui.adminSwapFrom === 'gold';
+  const giveAmt = isGold ? ui.adminSwapMult : ui.adminSwapMult * 3;
+  const takeAmt = ui.adminSwapMult;
+
+  els.adminSelectedStudentCard.classList.remove('hidden');
+  els.adminSelectedStudentCard.innerHTML = `
+    <div class="panel-title-row">
+      <div>
+        <h2 class="panel-title">${escapeHtml(sel.name)} — ${escapeHtml(h?.name || '')}</h2>
+        <p class="panel-meta">${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}${next ? ` · المطلوب: ${st.missingUnits} لـ ${escapeHtml(next.name)}` : ' · 👑 القمة'}</p>
+      </div>
+      <button type="button" class="btn-zero-present" id="admEditSelBtn">تعديل / نقل</button>
+    </div>
+
+    ${next ? `
+      <div class="req-boxes-5">
+        ${CORE_CARDS.map(c => {
+          const have = st.pool[c.key] || 0, need = next.req[c.key] || 0;
+          return `<div class="req-box ${have >= need ? 'is-met' : 'is-missing'}"><span>${c.icon}</span><span class="tabular">${have}/${need}</span></div>`;
+        }).join('')}
+      </div>
+      <button type="button" class="btn-indigo-full" id="admDeliverSelBtn">✓ تسليم درع ${escapeHtml(next.name)}</button>
+    ` : ''}
+
+    <hr style="border:0;border-top:1px solid var(--line);margin:4px 0" />
+    <p class="swap-2row-label">الصف العلوي — أخذت من الطالب (نوع واحد فقط):</p>
+    <div class="swap-grid-top">
+      ${[...CORE_CARDS, { key: 'gold', label: 'الذهبي', icon: '🌟', hex: '#b45309' }].map(c => `
+        <button type="button" class="swap-tile-btn ${ui.adminSwapFrom === c.key ? 'is-from-sel' : ''}" style="--tile-color:${c.hex}" data-a-from="${c.key}">
+          <span>${c.icon} ${c.label}</span>
+          <span class="swap-bal tabular">معه: ${st.pool[c.key] || 0}</span>
+        </button>`).join('')}
+    </div>
+
+    <p class="swap-2row-label" style="margin-top:6px">الصف السفلي — أعطيت الطالب:</p>
+    <div class="swap-grid-bot">
+      ${CORE_CARDS.map(c => `
+        <button type="button" class="swap-tile-btn ${ui.adminSwapTo === c.key ? 'is-to-sel' : ''}" data-a-to="${c.key}">
+          <span>${c.icon} ${c.label}</span>
+        </button>`).join('')}
+    </div>
+
+    <div class="swap-mult-grid">
+      ${[1, 2, 3].map(m => `<button type="button" class="swap-mult-btn tabular ${ui.adminSwapMult === m ? 'is-active' : ''}" data-a-mult="${m}">×${m}</button>`).join('')}
+    </div>
+
+    <div class="swap-calc-banner tabular">
+      أخذت ${giveAmt} ${KEY_TO_LABEL[ui.adminSwapFrom]} ⟵ أعطيت ${takeAmt} ${KEY_TO_LABEL[ui.adminSwapTo]}
+    </div>
+    <button type="button" class="btn-primary-flex" id="admConfirmSwapBtn" style="width:100%">✓ تنفيذ التبديل وتحديث المخزون</button>
+  `;
+
+  $('admEditSelBtn').onclick = () => openEditStudentDialog(sel.id);
+  const delivBtn = $('admDeliverSelBtn');
+  if (delivBtn) delivBtn.onclick = () => openRedeemDialog(sel.id);
+  $('admConfirmSwapBtn').onclick = async () => {
+    if (ui.adminSwapFrom === ui.adminSwapTo) { showToast('اختر نوعين مختلفين للتبديل', true); return; }
+    const deducted = emptyPool();
+    const added = emptyPool();
+    deducted[ui.adminSwapFrom] = giveAmt;
+    added[ui.adminSwapTo] = takeAmt;
+    const entryId = `ldg_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    try {
+      await setDoc(doc(db, 'ledger', entryId), {
+        id: entryId,
+        termId: state.termId,
+        halaqaId: sel.halaqaId,
+        studentId: sel.id,
+        studentName: sel.name,
+        type: 'card_swap',
+        shieldIndex: 0,
+        shieldName: '',
+        deducted,
+        added,
+        reversed: false,
+        createdAt: new Date().toISOString(),
+        createdBy: state.member?.displayName || state.user?.email || '',
+        createdByEmail: state.emailKey
+      });
+      showToast(`✓ تم تبديل ${giveAmt} ${KEY_TO_LABEL[ui.adminSwapFrom]} ⟵ ${takeAmt} ${KEY_TO_LABEL[ui.adminSwapTo]} وتحديث المخزون`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `ledger/${entryId}`);
+      showToast('تعذر حفظ التبديل', true);
+    }
+  };
+}
+
+els.adminSearchInput.addEventListener('input', (e) => { ui.adminSearch = e.target.value; renderAdminSwap(); });
+els.adminSearchResults.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-adm-pick]');
+  if (b) { ui.adminSelectedStudentId = b.dataset.admPick; renderAdminSwap(); }
+});
+els.adminSelectedStudentCard.addEventListener('click', (e) => {
+  const f = e.target.closest('[data-a-from]');
+  if (f) { ui.adminSwapFrom = f.dataset.aFrom; renderAdminSwap(); return; }
+  const t = e.target.closest('[data-a-to]');
+  if (t) { ui.adminSwapTo = t.dataset.aTo; renderAdminSwap(); return; }
+  const m = e.target.closest('[data-a-mult]');
+  if (m) { ui.adminSwapMult = Number(m.dataset.aMult); renderAdminSwap(); }
+});
+els.adminAddStudentBtn.addEventListener('click', () => openAddStudentDialog(true));
+
+// ==================== SHARED WAREHOUSE PANEL (Admin & Manager) ====================
+function renderWarehousePanel(container) {
+  const stock = computeWarehouseStock(state.warehouse, state.sessions, state.ledger);
+  const lowCount = stock.lowCards.length + stock.lowShields.length;
+
+  container.innerHTML = `
+    ${lowCount > 0 ? `<section class="panel-card is-alert"><h2 class="panel-title" style="color:#b91c1c">⚠️ تنبيه نقص في المخزون (${lowCount})</h2><p class="panel-meta">الكروت المنخفضة: ${stock.lowCards.map(k => KEY_TO_LABEL[k]).join('، ') || 'لا يوجد'} · الدروع المنخفضة: ${stock.lowShields.map(i => shieldNameByIndex(i)).join('، ') || 'لا يوجد'}</p></section>` : ''}
+    <section class="panel-card">
+      <h2 class="panel-title">مخزون الكروت المطبوعة</h2>
+      <p class="panel-meta">يُخصم تلقائياً ما يوزّعه الأساتذة، وتعود الكروت تلقائياً عند تبديل الدروع أو المقايضة.</p>
+      <div class="inv-grid">
+        ${INVENTORY_CARDS.map(c => {
+          const val = stock.cards[c.key] ?? 0;
+          const isLow = stock.lowCards.includes(c.key);
+          return `<div class="inv-tile ${isLow ? 'is-low' : ''}">
+            <div class="inv-tile-head"><span>${c.icon} ${c.label}</span>${isLow ? '<span class="extra-mini is-red">قليل</span>' : ''}</div>
+            <div class="inv-tile-num tabular">${val}</div>
+            <div class="inv-tile-actions">
+              <button type="button" class="btn-inv-mini" data-inv-op="batch" data-inv-kind="card" data-inv-key="${c.key}">+ دفعة</button>
+              <button type="button" class="btn-inv-mini" data-inv-op="set" data-inv-kind="card" data-inv-key="${c.key}">ضبط الفعلي</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </section>
+    <section class="panel-card">
+      <h2 class="panel-title">مخزون الدروع الستة</h2>
+      <div class="inv-grid">
+        ${SHIELD_DEFS.map(sh => {
+          const val = stock.shields[String(sh.idx)] ?? 0;
+          const isLow = stock.lowShields.includes(sh.idx);
+          return `<div class="inv-tile ${isLow ? 'is-low' : ''}">
+            <div class="inv-tile-head"><span>🛡️ ${sh.name}</span>${isLow ? '<span class="extra-mini is-red">قليل</span>' : ''}</div>
+            <div class="inv-tile-num tabular">${val}</div>
+            <div class="inv-tile-actions">
+              <button type="button" class="btn-inv-mini" data-inv-op="batch" data-inv-kind="shield" data-inv-key="${sh.idx}">+ دفعة</button>
+              <button type="button" class="btn-inv-mini" data-inv-op="set" data-inv-kind="shield" data-inv-key="${sh.idx}">ضبط الفعلي</button>
+            </div>
+          </div>`;
+        }).join('')}
+      </div>
+    </section>
+  `;
+}
+
+function handleInvClick(e) {
+  const btn = e.target.closest('[data-inv-op]');
+  if (!btn) return;
+  const { invOp, invKind, invKey } = btn.dataset;
+  const stock = computeWarehouseStock(state.warehouse, state.sessions, state.ledger);
+  const label = invKind === 'card' ? KEY_TO_LABEL[invKey] : shieldNameByIndex(Number(invKey));
+  const curVal = invKind === 'card' ? (stock.cards[invKey] || 0) : (stock.shields[invKey] || 0);
+  ui.invTarget = { op: invOp, kind: invKind, key: invKey, curVal };
+  $('invDialogTitle').textContent = invOp === 'batch' ? `إضافة دفعة طباعة جديدة` : `ضبط الرصيد الفعلي`;
+  $('invDialogSub').textContent = `${label} (الحالي في النظام: ${curVal})`;
+  $('invAmountLabel').textContent = invOp === 'batch' ? 'كمية الدفعة الجديدة:' : 'العدد الفعلي الموجود في الخزانة:';
+  $('invAmountInput').value = invOp === 'batch' ? '50' : String(curVal);
+  $('invDialogError').textContent = '';
+  $('invDialog').showModal();
+}
+els.adminInvContainer.addEventListener('click', handleInvClick);
+els.mgrInvContainer.addEventListener('click', handleInvClick);
+$('invDialogCloseBtn').addEventListener('click', () => $('invDialog').close());
+$('invDialogCancelBtn').addEventListener('click', () => $('invDialog').close());
+$('invDialogSaveBtn').addEventListener('click', async () => {
+  const t = ui.invTarget;
+  const num = parseInt($('invAmountInput').value, 10);
+  if (!Number.isFinite(num) || num < 0) { $('invDialogError').textContent = 'أدخل رقماً صحيحاً.'; return; }
+  const wRef = doc(db, 'warehouse', state.termId);
+  const emptyCards = { prayer: 0, quran: 0, knowledge: 0, excellence: 0, horsemanship: 0, gold: 0, dalil: 0, red: 0 };
+  const emptyShields = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 };
+  const wh = state.warehouse || {
+    termId: state.termId,
+    initialCards: { ...emptyCards },
+    initialShields: { ...emptyShields },
+    cardAdjustments: { ...emptyCards },
+    shieldAdjustments: { ...emptyShields },
+    batches: []
+  };
+  const nowIso = new Date().toISOString();
+  try {
+    if (t.op === 'batch') {
+      const batchObj = { at: nowIso, by: state.emailKey, cards: t.kind === 'card' ? { [t.key]: num } : {}, shields: t.kind === 'shield' ? { [t.key]: num } : {} };
+      const updateFields = { batches: [...(wh.batches || []), batchObj], updatedAt: nowIso, updatedBy: state.emailKey };
+      await setDoc(wRef, state.warehouse ? updateFields : { ...wh, ...updateFields }, { merge: true });
+    } else {
+      const delta = num - t.curVal;
+      const updateFields = t.kind === 'card'
+        ? { cardAdjustments: { ...(wh.cardAdjustments || {}), [t.key]: (Number(wh.cardAdjustments?.[t.key]) || 0) + delta }, updatedAt: nowIso, updatedBy: state.emailKey }
+        : { shieldAdjustments: { ...(wh.shieldAdjustments || {}), [t.key]: (Number(wh.shieldAdjustments?.[t.key]) || 0) + delta }, updatedAt: nowIso, updatedBy: state.emailKey };
+      await setDoc(wRef, state.warehouse ? updateFields : { ...wh, ...updateFields }, { merge: true });
+    }
+    $('invDialog').close();
+    showToast('تم تحديث المخزون ✓');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `warehouse/${state.termId}`);
+    showToast('تعذر تحديث المخزون', true);
+  }
+});
+
+// ==================== MANAGER DASHBOARD (🟤 لوحة المدير) ====================
+function renderManagerView() {
+  els.mgrTabOverviewBtn.setAttribute('aria-pressed', String(ui.mgrTab === 'overview'));
+  els.mgrTabInvBtn.setAttribute('aria-pressed', String(ui.mgrTab === 'inv'));
+  els.mgrTabAccessBtn.setAttribute('aria-pressed', String(ui.mgrTab === 'access'));
+  els.mgrTabDataBtn.setAttribute('aria-pressed', String(ui.mgrTab === 'data'));
+  els.mgrOverviewPanel.classList.toggle('hidden', ui.mgrTab !== 'overview');
+  els.mgrInvPanel.classList.toggle('hidden', ui.mgrTab !== 'inv');
+  els.mgrAccessPanel.classList.toggle('hidden', ui.mgrTab !== 'access');
+  els.mgrDataPanel.classList.toggle('hidden', ui.mgrTab !== 'data');
+
+  if (ui.mgrTab === 'overview') renderManagerOverview();
+  else if (ui.mgrTab === 'inv') renderWarehousePanel(els.mgrInvContainer);
+  else if (ui.mgrTab === 'access') renderManagerAccess();
+}
+
+[els.mgrTabOverviewBtn, els.mgrTabInvBtn, els.mgrTabAccessBtn, els.mgrTabDataBtn].forEach((b, i) => {
+  b.addEventListener('click', () => { ui.mgrTab = ['overview', 'inv', 'access', 'data'][i]; renderManagerView(); });
+});
+
+function renderManagerOverview() {
+  els.mgrMonthAvgTitle.textContent = `المتوسط الشهري لكل حلقة — ${formatMonthLabel(dateCtx.currentMonthKey)} (4.5 – 5.8)`;
+  const sortedH = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+
+  // 1. Overdue Radar
+  const radarItems = [];
+  sortedH.forEach(h => {
+    const hStuds = getStudentsForHalaqa(h.id, false);
+    if (hStuds.length === 0) return;
+    const lastSub = getSessionsForHalaqa(h.id).filter(s => s.status === 'submitted').sort((a, b) => b.weekIso.localeCompare(a.weekIso))[0];
+    if (!lastSub || lastSub.weekIso < dateCtx.latestValidSaturdayISO) {
+      const reason = lastSub ? `آخر رصد مُرسَل: ${formatSaturdayLabel(lastSub.weekIso, dateCtx)}` : 'لم يُرسَل أي رصد بعد';
+      radarItems.push({ label: `حلقة ${h.name} (${h.teacherName || ''})`, reason });
+    }
+  });
+  const lastLedger = [...state.ledger].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
+  const daysSinceAdm = lastLedger ? Math.floor((Date.now() - Date.parse(lastLedger.createdAt)) / 86400000) : 99;
+  if (daysSinceAdm >= 10) {
+    radarItems.push({ label: 'طاولة الإداري (تبديل الدروع)', reason: lastLedger ? `آخر عملية منذ ${daysSinceAdm} يوماً` : 'لا توجد عمليات تبديل مسجّلة بعد' });
+  }
+
+  els.mgrRadarCard.classList.toggle('hidden', radarItems.length === 0);
+  els.mgrRadarList.innerHTML = radarItems.map((it, i) => `
+    <div class="radar-row">
+      <span class="roster-info"><span class="roster-name" style="font-size:13px">${escapeHtml(it.label)}</span><span class="panel-meta">${escapeHtml(it.reason)}</span></span>
+      <button type="button" class="btn-remind" data-remind-idx="${i}">📋 تذكير</button>
+    </div>`).join('');
+  els.mgrRadarList.onclick = (e) => {
+    const b = e.target.closest('[data-remind-idx]');
+    if (!b) return;
+    const it = radarItems[Number(b.dataset.remindIdx)];
+    copyText(buildAdminReminderMessage(it.label, it.reason), document.body, (ok) => showToast(ok ? 'تم نسخ رسالة التذكير ✓' : 'تعذر النسخ', !ok));
+  };
+
+  // 2. Per-Halaqa Monthly Average & فارس الشهر
+  els.mgrHalaqasList.innerHTML = sortedH.map(h => {
+    const hStudsAll = getStudentsForHalaqa(h.id, true);
+    const activeCnt = hStudsAll.filter(s => !s.archived).length;
+    const hist = computeHalaqaHistory(hStudsAll, getSessionsForHalaqa(h.id), dateCtx);
+    const mAvg = hist.currentMonth.avgCore;
+    const hasM = hist.currentMonth.attendances > 0;
+    const pillCls = !hasM ? 'avg-status-pill' : (mAvg < 4.5 ? 'avg-status-pill is-low' : (mAvg > 5.8 ? 'avg-status-pill is-high' : 'avg-status-pill is-ideal'));
+    const pillTxt = !hasM ? 'بلا جلسات' : `${mAvg.toFixed(1)} كرت`;
+    const champ = hist.currentMonth.top5[0];
+    return `<button type="button" class="halaqa-summary-card" data-mgr-open-h="${h.id}">
+      <div class="rank-row-top">
+        <span class="roster-name">حلقة ${escapeHtml(h.name)}</span>
+        <span class="${pillCls} tabular">${pillTxt}</span>
+      </div>
+      <div class="panel-meta">${escapeHtml(h.teacherName || '')} · ${activeCnt} طالباً${champ ? ` · 🏆 فارس الشهر: ${escapeHtml(champ.names.join('، '))} (${champ.score})` : ''}</div>
+    </button>`;
+  }).join('');
+
+  // 3. Unredeemed Card Accumulation Detector
+  const accumRows = [];
+  sortedH.forEach(h => {
+    const studs = getStudentsForHalaqa(h.id, false);
+    const eligCnt = studs.filter(s => getStudentState(s).isEligibleForNextShield).length;
+    const hoardCnt = studs.filter(s => {
+      const st = getStudentState(s);
+      return !st.isEligibleForNextShield && (st.canUpgradeViaManualSwap || st.pocketCore >= 10);
+    }).length;
+    if (eligCnt > 0 || hoardCnt > 0) {
+      accumRows.push(`<div class="ledger-row" style="background:var(--surface)"><span class="roster-info"><span class="roster-name" style="font-size:14px">حلقة ${escapeHtml(h.name)}</span><span class="panel-meta tabular">${eligCnt} مؤهّل لدرع لم يُستلم · ${hoardCnt} لديه تراكم كروت</span></span><button type="button" class="btn-zero-present" data-mgr-open-h="${h.id}">فتح</button></div>`);
+    }
+  });
+  els.mgrAccumList.innerHTML = accumRows.length ? accumRows.join('') : '<div class="empty-state all-done">لا يوجد تراكم كروت غير مستبدلة حالياً ✅</div>';
+}
+
+const openHalaqaFromMgr = (e) => {
+  const b = e.target.closest('[data-mgr-open-h]');
+  if (!b) return;
+  ui.activeHalaqaId = b.dataset.mgrOpenH;
+  setMode('halaqa', 'roster');
+};
+els.mgrHalaqasList.addEventListener('click', openHalaqaFromMgr);
+els.mgrAccumList.addEventListener('click', openHalaqaFromMgr);
+
+function renderManagerAccess() {
+  const sortedH = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  els.mgrManageHalaqasList.innerHTML = sortedH.map(h => `
+    <div class="ledger-row">
+      <span class="roster-info"><span class="roster-name" style="font-size:14px">حلقة ${escapeHtml(h.name)}</span><span class="panel-meta">${escapeHtml(h.teacherName || '')}</span></span>
+      <button type="button" class="btn-zero-present" data-edit-hid="${h.id}">تعديل</button>
+    </div>`).join('');
+
+  const sortedM = [...state.members].sort((a, b) => (a.email || '').localeCompare(b.email || ''));
+  els.mgrMembersList.innerHTML = sortedM.map(m => {
+    const chips = [];
+    if (m.isManager) chips.push('<span class="role-chip is-mgr">مدير</span>');
+    if (m.isAdmin) chips.push('<span class="role-chip is-adm">إداري</span>');
+    (m.halaqaIds || []).forEach(slug => {
+      const h = state.halaqas.find(x => x.slug === slug || x.id === slug || x.id === `${state.termId}__${slug}`);
+      chips.push(`<span class="role-chip is-tch">${escapeHtml(h ? h.name : slug)}</span>`);
+    });
+    return `<div class="member-row">
+      <div class="rank-row-top">
+        <span class="roster-info"><span class="roster-name" style="font-size:14px">${escapeHtml(m.displayName || m.email)}</span><span class="panel-meta" dir="ltr" style="text-align:right">${escapeHtml(m.email)}</span></span>
+        <button type="button" class="btn-zero-present" data-edit-mem="${escapeHtml(m.emailKey || m.email)}">صلاحيات</button>
+      </div>
+      <div class="role-chip-wrap">${chips.join('')}</div>
+    </div>`;
+  }).join('');
+}
+
+// Halaqa Add/Edit Dialog
+els.mgrAddHalaqaBtn.addEventListener('click', () => {
+  ui.editingHalaqaId = null;
+  $('hFormName').value = '';
+  $('hFormTeacher').value = '';
+  $('hFormError').textContent = '';
+  $('halaqaFormDialog').showModal();
+});
+els.mgrManageHalaqasList.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-edit-hid]');
+  if (!b) return;
+  const h = getHalaqaById(b.dataset.editHid);
+  if (!h) return;
+  ui.editingHalaqaId = h.id;
+  $('hFormName').value = h.name;
+  $('hFormTeacher').value = h.teacherName || '';
+  $('hFormError').textContent = '';
+  $('halaqaFormDialog').showModal();
+});
+$('halaqaFormCloseBtn').addEventListener('click', () => $('halaqaFormDialog').close());
+$('hFormCancelBtn').addEventListener('click', () => $('halaqaFormDialog').close());
+$('hFormSaveBtn').addEventListener('click', async () => {
+  const name = $('hFormName').value.trim();
+  const teacherName = $('hFormTeacher').value.trim();
+  if (!name) { $('hFormError').textContent = 'اكتب اسم الحلقة.'; return; }
+  try {
+    if (ui.editingHalaqaId) {
+      await setDoc(doc(db, 'halaqas', ui.editingHalaqaId), { name, teacherName }, { merge: true });
+    } else {
+      const slug = `h_${Date.now()}`;
+      const id = `${state.termId}__${slug}`;
+      await setDoc(doc(db, 'halaqas', id), { id, slug, termId: state.termId, name, teacherName, sortMode: 'alpha', studentOrder: [], createdAt: new Date().toISOString() });
+    }
+    $('halaqaFormDialog').close();
+    showToast('تم حفظ الحلقة ✓');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'halaqas');
+    showToast('تعذر حفظ الحلقة', true);
+  }
+});
+
+// Member Allowlist Add/Edit Dialog
+function openMemberDialog(emailKey = null) {
+  ui.editingMemberEmail = emailKey;
+  const existing = emailKey ? state.members.find(m => (m.emailKey || m.email) === emailKey) : null;
+  $('mFormEmail').value = existing?.email || '';
+  $('mFormEmail').disabled = Boolean(existing);
+  $('mFormName').value = existing?.displayName || '';
+  $('mFormIsMgr').checked = Boolean(existing?.isManager);
+  $('mFormIsAdm').checked = Boolean(existing?.isAdmin);
+  $('mFormDeleteBtn').classList.toggle('hidden', !existing || emailKey === BOOTSTRAP_MANAGER_EMAIL);
+  $('mFormError').textContent = '';
+  const selected = new Set(existing?.halaqaIds || []);
+  $('mFormHalaqasList').innerHTML = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(h => {
+    return `<label class="check-row"><span>حلقة ${escapeHtml(h.name)}</span><input type="checkbox" data-m-hid="${h.id}" ${selected.has(h.id) ? 'checked' : ''} /></label>`;
+  }).join('');
+  $('memberFormDialog').showModal();
+}
+els.mgrAddMemberBtn.addEventListener('click', () => openMemberDialog(null));
+els.mgrMembersList.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-edit-mem]');
+  if (b) openMemberDialog(b.dataset.editMem);
+});
+$('memberFormCloseBtn').addEventListener('click', () => $('memberFormDialog').close());
+$('mFormSaveBtn').addEventListener('click', async () => {
+  const email = emailToKey($('mFormEmail').value);
+  if (!email || !email.includes('@')) { $('mFormError').textContent = 'أدخل إيميل جوجل صحيحاً.'; return; }
+  const halaqaIds = Array.from($('mFormHalaqasList').querySelectorAll('[data-m-hid]:checked')).map(el => el.dataset.mHid);
+  try {
+    await setDoc(doc(db, 'members', email), {
+      email,
+      displayName: $('mFormName').value.trim() || email,
+      isManager: $('mFormIsMgr').checked,
+      isAdmin: $('mFormIsAdm').checked,
+      halaqaIds,
+      updatedAt: new Date().toISOString()
+    });
+    $('memberFormDialog').close();
+    showToast('تم حفظ الصلاحيات ✓');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `members/${email}`);
+    showToast('تعذر حفظ الصلاحيات', true);
+  }
+});
+$('mFormDeleteBtn').addEventListener('click', async () => {
+  if (!ui.editingMemberEmail || ui.editingMemberEmail === BOOTSTRAP_MANAGER_EMAIL) return;
+  try {
+    await deleteDoc(doc(db, 'members', ui.editingMemberEmail));
+    $('memberFormDialog').close();
+    showToast('تم حذف الحساب من القائمة');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, `members/${ui.editingMemberEmail}`);
+  }
+});
+
+// CSV Backup Export (UTF-8 BOM for Arabic Excel compatibility)
+els.mgrExportCsvBtn.addEventListener('click', () => {
+  const rows = [['الحلقة', 'الأستاذ', 'الطالب', 'الحالة', 'الدرع الحالي', 'الصلاة', 'القرآن', 'المعرفة', 'التفوق', 'الفروسية', 'الذهبي', 'الأحمر', 'المجموع التراكمي']];
+  state.halaqas.forEach(h => {
+    getStudentsForHalaqa(h.id, true).forEach(s => {
+      const st = getStudentState(s);
+      rows.push([
+        h.name, h.teacherName || '', s.name, s.archived ? 'مؤرشف' : 'نشط',
+        st.shieldName || 'بدون درع',
+        st.pool.prayer, st.pool.quran, st.pool.knowledge, st.pool.excellence, st.pool.horsemanship,
+        st.pool.gold, st.pool.red, st.rankTotal
+      ]);
+    });
+  });
+  const csv = '\uFEFF' + rows.map(r => r.map(v => `"${String(v ?? '').replace(/"/g, '""')}"`).join(',')).join('\n');
+  const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = `taqwa_backup_${toLocalISO(dateCtx.todayDate)}.csv`;
+  a.click();
+  URL.revokeObjectURL(url);
+  showToast('تم تنزيل النسخة الاحتياطية (CSV) ✓');
+});
+
+// Clean Term Reset (copies ONLY active halaqas & student names!)
+els.mgrResetInitBtn.addEventListener('click', () => {
+  els.mgrResetInitBtn.classList.add('hidden');
+  els.mgrResetConfirmRow.classList.remove('hidden');
+});
+els.mgrResetCancelBtn.addEventListener('click', () => {
+  els.mgrResetConfirmRow.classList.add('hidden');
+  els.mgrResetInitBtn.classList.remove('hidden');
+});
+els.mgrResetConfirmBtn.addEventListener('click', async () => {
+  const newName = $('newTermNameInput').value.trim() || 'دورة جديدة';
+  const oldTermId = state.termId;
+  const newTermId = `term-${Date.now()}`;
+  const nowIso = new Date().toISOString();
+
+  // Phase 1: create term, empty warehouse, and all new halaqas first
+  const baseOps = [
+    { ref: doc(db, 'terms', newTermId), data: { id: newTermId, name: newName, active: true, createdAt: nowIso } },
+    { ref: doc(db, 'warehouse', newTermId), data: { termId: newTermId, initialCards: { prayer: 0, quran: 0, knowledge: 0, excellence: 0, horsemanship: 0, gold: 0, dalil: 0, red: 0 }, initialShields: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 }, cardAdjustments: { prayer: 0, quran: 0, knowledge: 0, excellence: 0, horsemanship: 0, gold: 0, dalil: 0, red: 0 }, shieldAdjustments: { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 }, batches: [], updatedAt: nowIso, updatedBy: state.emailKey } }
+  ];
+  const halaqaSlugMap = new Map();
+  const studentOps = [];
+  state.halaqas.forEach(h => {
+    const slug = h.slug || h.id.split('__')[1] || h.id;
+    const newHId = `${newTermId}__${slug}`;
+    halaqaSlugMap.set(h.id, newHId);
+    halaqaSlugMap.set(slug, newHId);
+    baseOps.push({ ref: doc(db, 'halaqas', newHId), data: { id: newHId, slug, termId: newTermId, name: h.name, teacherName: h.teacherName || '', sortMode: 'alpha', studentOrder: [], createdAt: nowIso } });
+    getStudentsForHalaqa(h.id, false).forEach((s, i) => {
+      const newSId = `${newTermId}__s_${slug}_${i + 1}`;
+      studentOps.push({ halaqaId: newHId, ref: doc(db, 'students', newSId), data: { id: newSId, termId: newTermId, halaqaId: newHId, name: s.name, baseShieldIndex: 0, baseline: emptyPool(), checkpoint: null, archived: false, updatedAt: nowIso } });
+    });
+  });
+
+  try {
+    for (let i = 0; i < baseOps.length; i += 350) {
+      const batch = writeBatch(db);
+      baseOps.slice(i, i + 350).forEach(op => batch.set(op.ref, op.data));
+      await batch.commit();
+    }
+
+    // Phase 2: commit student batches grouped to <=15 distinct halaqaIds and <=350 ops (safe under 20-lookup rule cap)
+    let curOps = [];
+    let curHalaqas = new Set();
+    for (const op of studentOps) {
+      const wouldExceedH = !curHalaqas.has(op.halaqaId) && curHalaqas.size >= 15;
+      if (curOps.length >= 350 || wouldExceedH) {
+        const batch = writeBatch(db);
+        curOps.forEach(item => batch.set(item.ref, item.data));
+        await batch.commit();
+        curOps = [];
+        curHalaqas = new Set();
+      }
+      curOps.push(op);
+      curHalaqas.add(op.halaqaId);
+    }
+    if (curOps.length > 0) {
+      const batch = writeBatch(db);
+      curOps.forEach(item => batch.set(item.ref, item.data));
+      await batch.commit();
+    }
+
+    // Phase 3: migrate member halaqaIds to new term full doc IDs
+    const memberBatch = writeBatch(db);
+    let memUpdates = 0;
+    state.members.forEach(m => {
+      const oldList = m.halaqaIds || [];
+      const mapped = [];
+      const seen = new Set();
+      oldList.forEach(entry => {
+        const nextId = halaqaSlugMap.get(entry) || (typeof entry === 'string' && entry.startsWith(`${oldTermId}__`) ? `${newTermId}__${entry.slice(oldTermId.length + 2)}` : entry);
+        if (nextId && !seen.has(nextId)) { seen.add(nextId); mapped.push(nextId); }
+      });
+      if (JSON.stringify(mapped) !== JSON.stringify(oldList)) {
+        const emailKey = m.emailKey || emailToKey(m.email);
+        memberBatch.set(doc(db, 'members', emailKey), { halaqaIds: mapped, updatedAt: nowIso }, { merge: true });
+        memUpdates++;
+      }
+    });
+    if (memUpdates > 0) await memberBatch.commit();
+
+    // Phase 4: switch global activeTermId last
+    await setDoc(doc(db, 'meta', 'config'), { activeTermId: newTermId, activeTermName: newName, updatedAt: nowIso }, { merge: true });
+    els.mgrResetConfirmRow.classList.add('hidden');
+    els.mgrResetInitBtn.classList.remove('hidden');
+    showToast(`✓ بدأت «${newName}» نظيفة بنقل الأسماء فقط`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'reset-term');
+    showToast('تعذر بدء الدورة الجديدة', true);
+  }
+});
+
+// ==================== EDIT / TRANSFER / ARCHIVE STUDENT ====================
+function openEditStudentDialog(sid) {
+  const s = state.students.find(x => x.id === sid);
+  if (!s) return;
+  const st = getStudentState(s);
+  ui.editingStudentId = sid;
+  ui.editDesired = { ...st.pool };
+
+  $('editStudentSubtitle').textContent = s.name;
+  $('editStudentName').value = s.name;
+  $('editStudentShield').value = String(st.shieldIndex);
+  $('editStudentError').textContent = '';
+
+  const canTransfer = Boolean(state.member?.isManager || state.member?.isAdmin);
+  $('editHalaqaTransferWrap').classList.toggle('hidden', !canTransfer);
+  if (canTransfer) {
+    $('editStudentHalaqa').innerHTML = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(h => `<option value="${h.id}" ${h.id === s.halaqaId ? 'selected' : ''}>حلقة ${escapeHtml(h.name)}</option>`).join('');
+  }
+
+  $('archiveStudentDetails').open = false;
+  $('archiveStudentInitBtn').classList.remove('hidden');
+  $('archiveConfirmRow').classList.add('hidden');
+
+  $('editBalancesContainer').innerHTML = ALL_POOL_CARDS.map(c => `
+    <div class="balance-edit-row" style="--card-accent:${c.accent}">
+      <span style="font-size:14px;font-weight:800">${c.icon} ${c.label}</span>
+      <div style="display:flex;align-items:center;gap:4px">
+        <button type="button" class="bal-step-btn" data-bo="dec" data-bk="${c.key}">−</button>
+        <input type="number" inputmode="numeric" min="0" max="999" class="bal-num-input tabular" data-bi="${c.key}" value="${ui.editDesired[c.key]}" />
+        <button type="button" class="bal-step-btn" data-bo="inc" data-bk="${c.key}">+</button>
+      </div>
+    </div>`).join('');
+  $('editStudentDialog').showModal();
+}
+
+$('editBalancesContainer').addEventListener('click', (e) => {
+  const b = e.target.closest('[data-bo]');
+  if (!b) return;
+  const k = b.dataset.bk;
+  ui.editDesired[k] = Math.max(0, Math.min(999, (ui.editDesired[k] || 0) + (b.dataset.bo === 'inc' ? 1 : -1)));
+  $('editBalancesContainer').querySelector(`[data-bi="${k}"]`).value = String(ui.editDesired[k]);
+});
+$('editBalancesContainer').addEventListener('input', (e) => {
+  const inp = e.target.closest('[data-bi]');
+  if (!inp) return;
+  ui.editDesired[inp.dataset.bi] = Math.max(0, Math.min(999, parseInt(inp.value, 10) || 0));
+});
+$('editStudentCloseBtn').addEventListener('click', () => $('editStudentDialog').close());
+$('editCancelBtn').addEventListener('click', () => $('editStudentDialog').close());
+$('editSaveBtn').addEventListener('click', async () => {
+  const s = state.students.find(x => x.id === ui.editingStudentId);
+  if (!s) return;
+  const name = $('editStudentName').value.trim();
+  if (!name) { $('editStudentError').textContent = 'اكتب اسم الطالب.'; return; }
+  const targetHalaqaId = (state.member?.isManager || state.member?.isAdmin) ? $('editStudentHalaqa').value : s.halaqaId;
+  const shieldIndex = Number($('editStudentShield').value) || 0;
+  const frozenSessions = buildPerSessionContribMap(s.id, getSessionsForHalaqa(s.halaqaId));
+  const cleanPool = emptyPool();
+  POOL_KEYS.forEach(k => { cleanPool[k] = Math.max(0, Math.min(999, Number(ui.editDesired[k]) || 0)); });
+  const nowIso = new Date().toISOString();
+
+  try {
+    await setDoc(doc(db, 'students', s.id), {
+      name,
+      halaqaId: targetHalaqaId,
+      baseShieldIndex: shieldIndex,
+      baseline: emptyPool(),
+      checkpoint: { shieldIndex, pool: cleanPool, frozenSessions, at: nowIso },
+      updatedAt: nowIso
+    }, { merge: true });
+    $('editStudentDialog').close();
+    showToast(`تم حفظ بيانات «${name}» ✓`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `students/${s.id}`);
+    showToast('تعذر حفظ البيانات', true);
+  }
+});
+
+$('archiveStudentInitBtn').addEventListener('click', () => {
+  $('archiveStudentInitBtn').classList.add('hidden');
+  $('archiveConfirmRow').classList.remove('hidden');
+});
+$('archiveStudentCancelBtn').addEventListener('click', () => {
+  $('archiveConfirmRow').classList.add('hidden');
+  $('archiveStudentInitBtn').classList.remove('hidden');
+});
+$('archiveStudentConfirmBtn').addEventListener('click', async () => {
+  const s = state.students.find(x => x.id === ui.editingStudentId);
+  if (!s) return;
+  await setDoc(doc(db, 'students', s.id), { archived: true, updatedAt: new Date().toISOString() }, { merge: true });
+  $('editStudentDialog').close();
+  showToast(`تمت أرشفة «${s.name}» مع حفظ تاريخه`);
+});
+
+// ==================== ADD STUDENT (+3 Invited Gold Optional) ====================
+function openAddStudentDialog(pickHalaqa = false) {
+  $('newStudentName').value = '';
+  $('newStudentShield').value = '0';
+  $('newStudentInvitedCheck').checked = false;
+  $('addStudentError').textContent = '';
+  $('newStudentHalaqaWrap').classList.toggle('hidden', !pickHalaqa);
+  if (pickHalaqa) {
+    $('newStudentHalaqa').innerHTML = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(h => `<option value="${h.id}" ${h.id === ui.activeHalaqaId ? 'selected' : ''}>حلقة ${escapeHtml(h.name)}</option>`).join('');
+  }
+  $('addStudentDialog').showModal();
+}
+els.openAddStudentBtn.addEventListener('click', () => openAddStudentDialog(false));
+$('addStudentCloseBtn').addEventListener('click', () => $('addStudentDialog').close());
+$('cancelAddStudentBtn').addEventListener('click', () => $('addStudentDialog').close());
+$('addStudentForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const name = $('newStudentName').value.trim();
+  if (!name) { $('addStudentError').textContent = 'اكتب اسم الطالب أولاً.'; return; }
+  const targetH = !$('newStudentHalaqaWrap').classList.contains('hidden') ? $('newStudentHalaqa').value : ui.activeHalaqaId;
+  const isInv = $('newStudentInvitedCheck').checked;
+  const shIdx = Number($('newStudentShield').value) || 0;
+  const sid = `${state.termId}__s_${Date.now()}`;
+  const baseline = emptyPool();
+  if (isInv) baseline.gold = 3;
+  try {
+    await setDoc(doc(db, 'students', sid), {
+      id: sid, termId: state.termId, halaqaId: targetH, name,
+      baseShieldIndex: shIdx, baseline, checkpoint: null, archived: false,
+      updatedAt: new Date().toISOString()
+    });
+    $('addStudentDialog').close();
+    showToast(isInv ? `تمت إضافة «${name}» (+3 ذهبي) ✓` : `تمت إضافة «${name}» ✓`);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `students/${sid}`);
+    showToast('تعذر إضافة الطالب', true);
+  }
+});
+
+// ==================== EMERGENCY BULK QUICK AUDIT («جرد ومطابقة سريعة») ====================
+els.hubOpenBulkAuditBtn.addEventListener('click', () => {
+  const ordered = getOrderedStudentsForHalaqa(ui.activeHalaqaId);
+  $('bulkAuditList').innerHTML = ordered.map(s => {
+    const st = getStudentState(s);
+    return `<div class="bulk-audit-card" data-ba-sid="${s.id}">
+      <div class="rank-row-top">
+        <span class="roster-name">${escapeHtml(s.name)}</span>
+        <select class="select-input" style="width:auto;min-height:36px;font-size:13px" data-ba-sh>
+          <option value="0" ${st.shieldIndex === 0 ? 'selected' : ''}>بدون درع</option>
+          ${SHIELD_DEFS.map(d => `<option value="${d.idx}" ${st.shieldIndex === d.idx ? 'selected' : ''}>${d.name}</option>`).join('')}
+        </select>
+      </div>
+      <div class="bulk-audit-grid">
+        ${[...CORE_CARDS, { key: 'gold', label: 'الذهبي', icon: '🌟' }].map(c => `
+          <label class="bulk-num-field"><span>${c.icon} ${c.label}</span><input type="number" min="0" max="999" inputmode="numeric" class="tabular" data-ba-k="${c.key}" value="${st.pool[c.key] || 0}" /></label>`).join('')}
+      </div>
+    </div>`;
+  }).join('');
+  $('bulkAuditDialog').showModal();
+});
+$('bulkAuditCloseBtn').addEventListener('click', () => $('bulkAuditDialog').close());
+$('bulkAuditSaveBtn').addEventListener('click', async () => {
+  const cards = Array.from($('bulkAuditList').querySelectorAll('[data-ba-sid]'));
+  const nowIso = new Date().toISOString();
+  const hSess = getSessionsForHalaqa(ui.activeHalaqaId);
+  try {
+    const batch = writeBatch(db);
+    cards.forEach(card => {
+      const sid = card.dataset.baSid;
+      const shIdx = Number(card.querySelector('[data-ba-sh]').value) || 0;
+      const cleanPool = emptyPool();
+      card.querySelectorAll('[data-ba-k]').forEach(inp => {
+        cleanPool[inp.dataset.baK] = Math.max(0, Math.min(999, parseInt(inp.value, 10) || 0));
+      });
+      const frozenSessions = buildPerSessionContribMap(sid, hSess);
+      batch.set(doc(db, 'students', sid), {
+        baseShieldIndex: shIdx,
+        baseline: emptyPool(),
+        checkpoint: { shieldIndex: shIdx, pool: cleanPool, frozenSessions, at: nowIso },
+        updatedAt: nowIso
+      }, { merge: true });
+    });
+    await batch.commit();
+    $('bulkAuditDialog').close();
+    showToast('✓ تم حفظ الجرد والمطابقة لجميع طلاب الحلقة');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, 'bulk-audit');
+    showToast('تعذر حفظ الجرد', true);
+  }
+});
+
+// ==================== PARENTS WHATSAPP REPORTS (Copy-Only, 2 Tabs) ====================
+function getActiveReportText() {
+  const h = getHalaqaById(ui.activeHalaqaId);
+  const hName = h ? `حلقة ${h.name}` : MOSQUE_NAME;
+  const hStudentsAll = getStudentsForHalaqa(ui.activeHalaqaId, true);
+  if (ui.reportPrefs.tab === 'monthly') {
+    const hist = computeHalaqaHistory(hStudentsAll, getSessionsForHalaqa(ui.activeHalaqaId), dateCtx);
+    return buildMonthlyParentsMessage(hName, ui.selectedReportMonth, hist, ui.reportPrefs.monthlyShowCounts, ui.reportPrefs.monthlyFinalMode, dateCtx);
+  }
+  const sess = getSessionDoc(ui.activeHalaqaId, ui.activeDate);
+  return buildWeeklyParentsMessage(hName, ui.activeDate, hStudentsAll.filter(s => !s.archived), sess, ui.reportPrefs, dateCtx);
+}
+
+function renderParentsReportDialog() {
+  const p = ui.reportPrefs;
+  const isM = p.tab === 'monthly';
+  $('waTabWeeklyBtn').setAttribute('aria-pressed', String(!isM));
+  $('waTabMonthlyBtn').setAttribute('aria-pressed', String(isM));
+  $('waWeeklyControls').classList.toggle('hidden', isM);
+  $('waMonthlyControls').classList.toggle('hidden', !isM);
+  $('parentsReportSub').textContent = isM ? 'المراكز الخمسة الأولى (شاملة دليل الخير ×7)' : 'نسخ مباشر — الحاضرون أبجدياً بدون ذكر الغائبين أو الدروع';
+
+  $('parentsReportDialog').querySelectorAll('[data-rep-detail]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.repDetail === p.weeklyCardMode)));
+  $('parentsReportDialog').querySelectorAll('[data-month-mode]').forEach(b => b.setAttribute('aria-pressed', String(b.dataset.monthMode === p.monthlyFinalMode)));
+  $('repShowTop3').checked = p.showTop3;
+  $('repShowDalil').checked = p.showDalil;
+  $('repShowGold').checked = p.showGold;
+  $('repShowRed').checked = p.showRed;
+  $('repMonthlyShowCounts').checked = p.monthlyShowCounts;
+
+  const hist = computeHalaqaHistory(getStudentsForHalaqa(ui.activeHalaqaId, true), getSessionsForHalaqa(ui.activeHalaqaId), dateCtx);
+  const keys = Array.from(new Set([dateCtx.currentMonthKey, ...hist.monthKeysDesc])).sort((a, b) => b.localeCompare(a));
+  if (!keys.includes(ui.selectedReportMonth)) ui.selectedReportMonth = keys[0];
+  $('repMonthSelect').innerHTML = keys.map(ym => `<option value="${ym}" ${ym === ui.selectedReportMonth ? 'selected' : ''}>${formatMonthLabel(ym, true)}${ym === dateCtx.currentMonthKey ? ' (الحالي)' : ''}</option>`).join('');
+
+  $('waPreviewBox').textContent = getActiveReportText();
+  $('waCopyBtn').textContent = '📋 نسخ الرسالة';
+}
+
+function openParentsReport(tab = null) {
+  if (tab) { ui.reportPrefs.tab = tab; savePrefs(); }
+  renderParentsReportDialog();
+  $('parentsReportDialog').showModal();
+}
+
+els.openParentsChipBtn.addEventListener('click', () => openParentsReport('weekly'));
+els.hubOpenParentsReportBtn.addEventListener('click', () => openParentsReport());
+els.openMonthlyWaFromStatsBtn.addEventListener('click', () => openParentsReport('monthly'));
+$('parentsReportCloseBtn').addEventListener('click', () => $('parentsReportDialog').close());
+$('waTabWeeklyBtn').addEventListener('click', () => { ui.reportPrefs.tab = 'weekly'; savePrefs(); renderParentsReportDialog(); });
+$('waTabMonthlyBtn').addEventListener('click', () => { ui.reportPrefs.tab = 'monthly'; savePrefs(); renderParentsReportDialog(); });
+$('parentsReportDialog').addEventListener('click', (e) => {
+  const d = e.target.closest('[data-rep-detail]');
+  if (d) { ui.reportPrefs.weeklyCardMode = d.dataset.repDetail; savePrefs(); renderParentsReportDialog(); return; }
+  const mm = e.target.closest('[data-month-mode]');
+  if (mm) { ui.reportPrefs.monthlyFinalMode = mm.dataset.monthMode; savePrefs(); renderParentsReportDialog(); }
+});
+[['repShowTop3', 'showTop3'], ['repShowDalil', 'showDalil'], ['repShowGold', 'showGold'], ['repShowRed', 'showRed'], ['repMonthlyShowCounts', 'monthlyShowCounts']].forEach(([id, k]) => {
+  $(id).addEventListener('change', () => { ui.reportPrefs[k] = $(id).checked; savePrefs(); renderParentsReportDialog(); });
+});
+$('repMonthSelect').addEventListener('change', (e) => { ui.selectedReportMonth = e.target.value; $('waPreviewBox').textContent = getActiveReportText(); });
+$('waCopyBtn').addEventListener('click', () => {
+  copyText(getActiveReportText(), $('parentsReportDialog'), (ok) => { $('waCopyBtn').textContent = ok ? 'تم النسخ ✓' : 'تعذر النسخ'; });
+});

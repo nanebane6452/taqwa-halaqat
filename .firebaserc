@@ -1,0 +1,6 @@
+{
+  "projects": {
+    "default": "taqwa-halaqat",
+    "production": "taqwa-halaqat"
+  }
+}

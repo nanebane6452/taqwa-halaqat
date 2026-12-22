@@ -1,0 +1,489 @@
+rules_version = '2';
+
+// Assumed Data Model (Taqwa Halaqat - جامع التقوى):
+//   /meta/config -> mosqueName: string<=120, activeTermId: string<=80 (must exist in /terms), activeTermName: string<=120, seededAt?: ISO string (immutable), updatedAt?: ISO string
+//   /members/{emailKey} -> email: valid email (immutable, matches emailKey lowercased), displayName?: string<=120, isManager: bool, isAdmin: bool, halaqaIds: unique list<=30 of full active-term halaqa doc IDs ('{termId}__{slug}'), updatedAt?: ISO string
+//   /terms/{termId} -> id: string==termId<=80, name: string<=120, active: bool, createdAt?: ISO string (immutable)
+//   /halaqas/{halaqaId} -> id: string==halaqaId==termId+'__'+slug<=120, slug: string<=80 (required on create, immutable), termId: string<=80 (must exist in /terms, immutable), name: string<=120, teacherName?: string<=160, sortMode?: 'alpha'|'custom', studentOrder?: list<=150, createdAt?: ISO string (immutable)
+//   /students/{studentId} -> id: string==studentId<=160, termId: string<=80 (immutable), halaqaId: string<=120 (must exist in /halaqas with matching termId), name: string<=120, baseShieldIndex: int 0..6, baseline?: non-neg int card pool map (<=8 keys, 0..999), checkpoint?: null | {shieldIndex, pool, frozenSessions<=200, at}, archived: bool, updatedAt?: ISO string
+//   /sessions/{sessionId} -> termId: string<=80 (immutable), halaqaId: string<=120 (immutable, matches termId), weekIso: YYYY-MM-DD (immutable, sessionId==halaqaId+'__'+weekIso), status: 'draft'|'submitted', submittedAt?: ISO string, updatedAt?: ISO string, updatedBy?: string<=160, updatedByEmail?: email==caller, records?: map<=100
+//     NOTE: Per-student scoring records stay in a single bounded map (<=100) for offline-first single-doc merge writes and zero composite indexes; CEL cannot iterate arbitrary map keys (future scale migration: /sessions/{sessionId}/records/{studentId}).
+//   /ledger/{entryId} -> id: string==entryId<=100, termId: string<=80, halaqaId: string<=120 (must match halaqa.termId), studentId: string<=160 (must exist with matching halaqaId & termId), studentName?: string<=120, type: 'shield_redeem'|'card_swap', shieldIndex?: int 0..6 (1..6 required on shield_redeem), shieldName?: string<=80 (required on shield_redeem), deducted?: non-neg int pool map, added?: non-neg int pool map (all-zero/absent on shield_redeem), reversed: bool (false on create; only false->true on update), createdAt: ISO string, createdBy?: string<=160, createdByEmail?: email==caller
+//   /warehouse/{termId} -> termId: string==termId<=80 (immutable, must exist in /terms on create), initialCards/initialShields: non-neg int maps (immutable on update), cardAdjustments/shieldAdjustments: signed int maps (-100000..100000), batches: list<=500, updatedAt?: ISO string, updatedBy?: email==caller
+//     NOTE: batches list is bounded to <=500 entries (Admin/Manager only; future scale migration: /warehouse/{termId}/batches/{batchId}).
+//
+// Access Matrix (Google Sign-In with verified email required everywhere; NO anonymous/public access):
+//   Bootstrap Manager: target6452@gmail.com (email_verified == true). Explicit multi-manager/multi-admin RBAC requested by user via /members/{emailKey}.
+//   /meta/config -> get: member or bootstrap; list/create/update: manager (activeTermId must exist in /terms; seededAt immutable); delete: denied
+//   /members/{emailKey} -> get: self, manager, or bootstrap; list/create/update: manager (bootstrap keeps isManager=true & isAdmin=true); delete: manager (except bootstrap email)
+//   /terms/{termId} -> get/list: member or bootstrap; create/update: manager; delete: denied
+//   /halaqas/{halaqaId} -> get: admin/manager or assigned teacher (exact full doc ID in halaqaIds); list: admin/manager; create: manager; update: manager or assigned teacher (sortMode/studentOrder only); delete: denied
+//   /students/{studentId} -> get/list: admin/manager or assigned teacher (exact full halaqaId match); create: admin/manager or assigned teacher (own halaqaId, matching termId); update: admin/manager (transfer within same term) or assigned teacher (own halaqaId, id/termId/halaqaId immutable); delete: denied
+//   /sessions/{sessionId} -> get/list: admin/manager or assigned teacher (exact full halaqaId match); create/update: admin/manager or assigned teacher (own halaqaId, termId/halaqaId/weekIso immutable, updatedByEmail==caller except bootstrap seed); delete: denied
+//   /ledger/{entryId} -> get/list: admin/manager or assigned teacher (exact full halaqaId match); create: admin/manager (shield_redeem/card_swap) or assigned teacher (shield_redeem in own halaqaId only, added all-zero, matching student & term, createdByEmail==caller); update: admin/manager or assigned teacher (shield_redeem in own halaqaId only, ONLY reversed false->true); delete: denied
+//   /warehouse/{termId} -> get/list/create/update: admin/manager (initialCards/initialShields immutable on update, updatedBy==caller); delete: denied
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ===== Auth & Role Helpers =====
+    function isSignedIn() {
+      return request.auth != null
+        && request.auth.token.email is string
+        && request.auth.token.email_verified == true;
+    }
+
+    function myEmail() {
+      return request.auth.token.email.lower();
+    }
+
+    function isBootstrapManager() {
+      return isSignedIn() && myEmail() == 'target6452@gmail.com';
+    }
+
+    function memberPath() {
+      return /databases/$(database)/documents/members/$(myEmail());
+    }
+
+    function isMember() {
+      return isSignedIn() && exists(memberPath());
+    }
+
+    function memberData() {
+      return get(memberPath()).data;
+    }
+
+    // Multi-manager/multi-admin RBAC backed by manager-controlled /members allowlist
+    // as explicitly requested for mosque leadership delegation.
+    function isManager() {
+      return isBootstrapManager()
+        || (isMember() && memberData().get('isManager', false) == true);
+    }
+
+    function isAdmin() {
+      return isManager()
+        || (isMember() && memberData().get('isAdmin', false) == true);
+    }
+
+    // Exact full active-term halaqa document ID membership ('{termId}__{slug}').
+    // Avoids split() so Firestore's query analyzer validates teacher 'in' queries
+    // and eliminates cross-term slug access.
+    function isHalaqaAllowed(halaqaId) {
+      return isMember()
+        && halaqaId is string
+        && halaqaId in memberData().get('halaqaIds', []);
+    }
+
+    function canReadHalaqaData(halaqaId) {
+      return isAdmin() || isHalaqaAllowed(halaqaId);
+    }
+
+    function termExists(termId) {
+      return termId is string
+        && termId.size() > 0
+        && termId.size() <= 80
+        && existsAfter(/databases/$(database)/documents/terms/$(termId));
+    }
+
+    function halaqaMatchesTerm(halaqaId, termId) {
+      return halaqaId is string
+        && halaqaId.size() > 0
+        && halaqaId.size() <= 120
+        && termId is string
+        && getAfter(/databases/$(database)/documents/halaqas/$(halaqaId)).data.termId == termId;
+    }
+
+    function studentMatchesHalaqaAndTerm(studentId, halaqaId, termId) {
+      return studentId is string
+        && studentId.size() > 0
+        && studentId.size() <= 160
+        && exists(/databases/$(database)/documents/students/$(studentId))
+        && get(/databases/$(database)/documents/students/$(studentId)).data.halaqaId == halaqaId
+        && get(/databases/$(database)/documents/students/$(studentId)).data.termId == termId;
+    }
+
+    // ===== Primitive & Schema Helpers =====
+    function areImmutableFieldsUnchanged(fields) {
+      return !request.resource.data.diff(resource.data).affectedKeys().hasAny(fields);
+    }
+
+    function isValidEmail(email) {
+      return email is string
+        && email.size() >= 3
+        && email.size() <= 160
+        && email.matches("^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+[.][a-zA-Z]{2,}$");
+    }
+
+    function isValidStr(val, minLen, maxLen) {
+      return val is string && val.size() >= minLen && val.size() <= maxLen;
+    }
+
+    function isValidOptStr(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidIso(val) {
+      return val is string
+        && val.size() >= 19
+        && val.size() <= 40
+        && val.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}([.][0-9]+)?Z$");
+    }
+
+    function isValidOptIso(data, key) {
+      return !(key in data) || isValidIso(data[key]);
+    }
+
+    function isValidDateIso(val) {
+      return val is string && val.size() == 10 && val.matches("^[0-9]{4}-[0-9]{2}-[0-9]{2}$");
+    }
+
+    function isValidShieldIndex(val) {
+      return val is int && val >= 0 && val <= 6;
+    }
+
+    function isValidCardInt(m, key, minVal, maxVal) {
+      return !(key in m) || (m[key] is int && m[key] >= minVal && m[key] <= maxVal);
+    }
+
+    function isValidNonNegPool(m) {
+      return m is map
+        && m.keys().hasOnly(['prayer', 'quran', 'knowledge', 'excellence', 'horsemanship', 'gold', 'dalil', 'red'])
+        && isValidCardInt(m, 'prayer', 0, 999)
+        && isValidCardInt(m, 'quran', 0, 999)
+        && isValidCardInt(m, 'knowledge', 0, 999)
+        && isValidCardInt(m, 'excellence', 0, 999)
+        && isValidCardInt(m, 'horsemanship', 0, 999)
+        && isValidCardInt(m, 'gold', 0, 999)
+        && isValidCardInt(m, 'dalil', 0, 999)
+        && isValidCardInt(m, 'red', 0, 999);
+    }
+
+    function isAllZeroPool(m) {
+      return m is map
+        && m.get('prayer', 0) == 0
+        && m.get('quran', 0) == 0
+        && m.get('knowledge', 0) == 0
+        && m.get('excellence', 0) == 0
+        && m.get('horsemanship', 0) == 0
+        && m.get('gold', 0) == 0
+        && m.get('dalil', 0) == 0
+        && m.get('red', 0) == 0;
+    }
+
+    function isValidWarehouseCardMap(m, minVal) {
+      return m is map
+        && m.keys().hasOnly(['prayer', 'quran', 'knowledge', 'excellence', 'horsemanship', 'gold', 'dalil', 'red'])
+        && isValidCardInt(m, 'prayer', minVal, 100000)
+        && isValidCardInt(m, 'quran', minVal, 100000)
+        && isValidCardInt(m, 'knowledge', minVal, 100000)
+        && isValidCardInt(m, 'excellence', minVal, 100000)
+        && isValidCardInt(m, 'horsemanship', minVal, 100000)
+        && isValidCardInt(m, 'gold', minVal, 100000)
+        && isValidCardInt(m, 'dalil', minVal, 100000)
+        && isValidCardInt(m, 'red', minVal, 100000);
+    }
+
+    function isValidWarehouseShieldMap(m, minVal) {
+      return m is map
+        && m.keys().hasOnly(['1', '2', '3', '4', '5', '6'])
+        && isValidCardInt(m, '1', minVal, 100000)
+        && isValidCardInt(m, '2', minVal, 100000)
+        && isValidCardInt(m, '3', minVal, 100000)
+        && isValidCardInt(m, '4', minVal, 100000)
+        && isValidCardInt(m, '5', minVal, 100000)
+        && isValidCardInt(m, '6', minVal, 100000);
+    }
+
+    function isValidCheckpoint(cp) {
+      return cp == null
+        || (
+          cp is map
+          && cp.keys().hasAll(['shieldIndex', 'pool', 'frozenSessions', 'at'])
+          && cp.keys().hasOnly(['shieldIndex', 'pool', 'frozenSessions', 'at'])
+          && isValidShieldIndex(cp.shieldIndex)
+          && isValidNonNegPool(cp.pool)
+          && cp.frozenSessions is map
+          && cp.frozenSessions.size() <= 200
+          && isValidIso(cp.at)
+        );
+    }
+
+    // ===== Collection Validators =====
+    function isValidMetaConfig(data) {
+      return data.keys().hasAll(['mosqueName', 'activeTermId', 'activeTermName'])
+        && data.keys().hasOnly(['mosqueName', 'activeTermId', 'activeTermName', 'seededAt', 'updatedAt'])
+        && isValidStr(data.mosqueName, 1, 120)
+        && isValidStr(data.activeTermId, 1, 80)
+        && isValidStr(data.activeTermName, 1, 120)
+        && isValidOptIso(data, 'seededAt')
+        && isValidOptIso(data, 'updatedAt');
+    }
+
+    function isValidMember(data) {
+      return data.keys().hasAll(['email', 'isManager', 'isAdmin', 'halaqaIds'])
+        && data.keys().hasOnly(['email', 'displayName', 'isManager', 'isAdmin', 'halaqaIds', 'updatedAt'])
+        && isValidEmail(data.email)
+        && isValidOptStr(data, 'displayName', 120)
+        && data.isManager is bool
+        && data.isAdmin is bool
+        && data.halaqaIds is list
+        && data.halaqaIds.size() <= 30
+        && data.halaqaIds.toSet().size() == data.halaqaIds.size()
+        && isValidOptIso(data, 'updatedAt');
+    }
+
+    function isValidTerm(data) {
+      return data.keys().hasAll(['id', 'name', 'active'])
+        && data.keys().hasOnly(['id', 'name', 'active', 'createdAt'])
+        && isValidStr(data.id, 1, 80)
+        && isValidStr(data.name, 1, 120)
+        && data.active is bool
+        && isValidOptIso(data, 'createdAt');
+    }
+
+    function isValidHalaqa(data) {
+      return data.keys().hasAll(['id', 'termId', 'name'])
+        && data.keys().hasOnly(['id', 'slug', 'termId', 'name', 'teacherName', 'sortMode', 'studentOrder', 'createdAt'])
+        && isValidStr(data.id, 1, 120)
+        && isValidOptStr(data, 'slug', 80)
+        && isValidStr(data.termId, 1, 80)
+        && isValidStr(data.name, 1, 120)
+        && isValidOptStr(data, 'teacherName', 160)
+        && (!('sortMode' in data) || data.sortMode in ['alpha', 'custom'])
+        && (!('studentOrder' in data) || (data.studentOrder is list && data.studentOrder.size() <= 150))
+        && isValidOptIso(data, 'createdAt');
+    }
+
+    function isValidStudent(data) {
+      return data.keys().hasAll(['id', 'termId', 'halaqaId', 'name', 'baseShieldIndex', 'archived'])
+        && data.keys().hasOnly(['id', 'termId', 'halaqaId', 'name', 'baseShieldIndex', 'baseline', 'checkpoint', 'archived', 'updatedAt'])
+        && isValidStr(data.id, 1, 160)
+        && isValidStr(data.termId, 1, 80)
+        && isValidStr(data.halaqaId, 1, 120)
+        && isValidStr(data.name, 1, 120)
+        && isValidShieldIndex(data.baseShieldIndex)
+        && (!('baseline' in data) || isValidNonNegPool(data.baseline))
+        && (!('checkpoint' in data) || isValidCheckpoint(data.checkpoint))
+        && data.archived is bool
+        && isValidOptIso(data, 'updatedAt');
+    }
+
+    function isValidSession(data) {
+      return data.keys().hasAll(['termId', 'halaqaId', 'weekIso', 'status'])
+        && data.keys().hasOnly(['termId', 'halaqaId', 'weekIso', 'status', 'submittedAt', 'updatedAt', 'updatedBy', 'updatedByEmail', 'records'])
+        && isValidStr(data.termId, 1, 80)
+        && isValidStr(data.halaqaId, 1, 120)
+        && isValidDateIso(data.weekIso)
+        && data.status in ['draft', 'submitted']
+        && isValidOptIso(data, 'submittedAt')
+        && isValidOptIso(data, 'updatedAt')
+        && isValidOptStr(data, 'updatedBy', 160)
+        && (!('updatedByEmail' in data) || isValidEmail(data.updatedByEmail))
+        && (!('records' in data) || (data.records is map && data.records.size() <= 100));
+    }
+
+    function isValidLedgerEntry(data) {
+      return data.keys().hasAll(['id', 'termId', 'halaqaId', 'studentId', 'type', 'reversed', 'createdAt'])
+        && data.keys().hasOnly(['id', 'termId', 'halaqaId', 'studentId', 'studentName', 'type', 'shieldIndex', 'shieldName', 'deducted', 'added', 'reversed', 'createdAt', 'createdBy', 'createdByEmail'])
+        && isValidStr(data.id, 1, 100)
+        && isValidStr(data.termId, 1, 80)
+        && isValidStr(data.halaqaId, 1, 120)
+        && isValidStr(data.studentId, 1, 160)
+        && isValidOptStr(data, 'studentName', 120)
+        && data.type in ['shield_redeem', 'card_swap']
+        && (!('shieldIndex' in data) || isValidShieldIndex(data.shieldIndex))
+        && isValidOptStr(data, 'shieldName', 80)
+        && (!('deducted' in data) || isValidNonNegPool(data.deducted))
+        && (!('added' in data) || isValidNonNegPool(data.added))
+        && data.reversed is bool
+        && isValidIso(data.createdAt)
+        && isValidOptStr(data, 'createdBy', 160)
+        && (!('createdByEmail' in data) || isValidEmail(data.createdByEmail));
+    }
+
+    function isValidWarehouse(data) {
+      return data.keys().hasAll(['termId', 'initialCards', 'initialShields', 'cardAdjustments', 'shieldAdjustments', 'batches'])
+        && data.keys().hasOnly(['termId', 'initialCards', 'initialShields', 'cardAdjustments', 'shieldAdjustments', 'batches', 'updatedAt', 'updatedBy'])
+        && isValidStr(data.termId, 1, 80)
+        && isValidWarehouseCardMap(data.initialCards, 0)
+        && isValidWarehouseShieldMap(data.initialShields, 0)
+        && isValidWarehouseCardMap(data.cardAdjustments, -100000)
+        && isValidWarehouseShieldMap(data.shieldAdjustments, -100000)
+        && data.batches is list
+        && data.batches.size() <= 500
+        && isValidOptIso(data, 'updatedAt')
+        && (!('updatedBy' in data) || isValidEmail(data.updatedBy));
+    }
+
+    // ===== Collection Match Blocks =====
+
+    match /meta/{docId} {
+      allow get: if isMember() || isBootstrapManager();
+      allow list: if isManager();
+      allow create: if isManager()
+        && docId == 'config'
+        && isValidMetaConfig(request.resource.data)
+        && termExists(request.resource.data.activeTermId);
+      allow update: if isManager()
+        && docId == 'config'
+        && isValidMetaConfig(request.resource.data)
+        && areImmutableFieldsUnchanged(['seededAt'])
+        && termExists(request.resource.data.activeTermId);
+      allow delete: if false;
+    }
+
+    match /members/{emailKey} {
+      allow get: if isBootstrapManager()
+        || isManager()
+        || (isSignedIn() && myEmail() == emailKey);
+      allow list: if isManager();
+      allow create: if isManager()
+        && isValidMember(request.resource.data)
+        && request.resource.data.email.lower() == emailKey
+        && (emailKey != 'target6452@gmail.com'
+            || (request.resource.data.isManager == true && request.resource.data.isAdmin == true));
+      allow update: if isManager()
+        && isValidMember(request.resource.data)
+        && areImmutableFieldsUnchanged(['email'])
+        && (emailKey != 'target6452@gmail.com'
+            || (request.resource.data.isManager == true && request.resource.data.isAdmin == true));
+      allow delete: if isManager() && emailKey != 'target6452@gmail.com';
+    }
+
+    match /terms/{termId} {
+      allow get, list: if isMember() || isBootstrapManager();
+      allow create: if isManager()
+        && isValidTerm(request.resource.data)
+        && request.resource.data.id == termId;
+      allow update: if isManager()
+        && isValidTerm(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'createdAt']);
+      allow delete: if false;
+    }
+
+    match /halaqas/{halaqaId} {
+      allow get: if canReadHalaqaData(halaqaId);
+      allow list: if isAdmin();
+      allow create: if isManager()
+        && isValidHalaqa(request.resource.data)
+        && ('slug' in request.resource.data)
+        && request.resource.data.slug.size() >= 1
+        && request.resource.data.id == halaqaId
+        && halaqaId == request.resource.data.termId + '__' + request.resource.data.slug
+        && termExists(request.resource.data.termId);
+      allow update: if isValidHalaqa(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'slug', 'termId', 'createdAt'])
+        && (
+          isManager()
+          || (isHalaqaAllowed(halaqaId)
+              && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['sortMode', 'studentOrder']))
+        );
+      allow delete: if false;
+    }
+
+    match /students/{studentId} {
+      allow get, list: if canReadHalaqaData(resource.data.halaqaId);
+      allow create: if isValidStudent(request.resource.data)
+        && request.resource.data.id == studentId
+        && (
+          isBootstrapManager()
+          || (
+            canReadHalaqaData(request.resource.data.halaqaId)
+            && halaqaMatchesTerm(request.resource.data.halaqaId, request.resource.data.termId)
+          )
+        );
+      allow update: if isValidStudent(request.resource.data)
+        && areImmutableFieldsUnchanged(['id', 'termId'])
+        && (
+          (isAdmin() && halaqaMatchesTerm(request.resource.data.halaqaId, request.resource.data.termId))
+          || (isHalaqaAllowed(resource.data.halaqaId)
+              && areImmutableFieldsUnchanged(['halaqaId']))
+        );
+      allow delete: if false;
+    }
+
+    match /sessions/{sessionId} {
+      allow get, list: if canReadHalaqaData(resource.data.halaqaId);
+      allow create: if isValidSession(request.resource.data)
+        && sessionId == request.resource.data.halaqaId + '__' + request.resource.data.weekIso
+        && (
+          isBootstrapManager()
+          || (
+            canReadHalaqaData(request.resource.data.halaqaId)
+            && halaqaMatchesTerm(request.resource.data.halaqaId, request.resource.data.termId)
+            && request.resource.data.get('updatedByEmail', '').lower() == myEmail()
+          )
+        );
+      allow update: if isValidSession(request.resource.data)
+        && areImmutableFieldsUnchanged(['termId', 'halaqaId', 'weekIso'])
+        && canReadHalaqaData(resource.data.halaqaId)
+        && (
+          isBootstrapManager()
+          || request.resource.data.get('updatedByEmail', '').lower() == myEmail()
+        );
+      allow delete: if false;
+    }
+
+    match /ledger/{entryId} {
+      allow get, list: if canReadHalaqaData(resource.data.halaqaId);
+      allow create: if isSignedIn()
+        && isValidLedgerEntry(request.resource.data)
+        && request.resource.data.id == entryId
+        && request.resource.data.reversed == false
+        && request.resource.data.get('createdByEmail', '').lower() == myEmail()
+        && halaqaMatchesTerm(request.resource.data.halaqaId, request.resource.data.termId)
+        && studentMatchesHalaqaAndTerm(
+          request.resource.data.studentId,
+          request.resource.data.halaqaId,
+          request.resource.data.termId
+        )
+        && (
+          (
+            request.resource.data.type == 'shield_redeem'
+            && canReadHalaqaData(request.resource.data.halaqaId)
+            && request.resource.data.get('shieldIndex', 0) is int
+            && request.resource.data.get('shieldIndex', 0) >= 1
+            && request.resource.data.get('shieldIndex', 0) <= 6
+            && isValidStr(request.resource.data.get('shieldName', ''), 1, 80)
+            && ('deducted' in request.resource.data)
+            && (!('added' in request.resource.data) || isAllZeroPool(request.resource.data.added))
+          )
+          || (
+            request.resource.data.type == 'card_swap'
+            && isAdmin()
+            && ('deducted' in request.resource.data)
+            && ('added' in request.resource.data)
+          )
+        );
+      allow update: if isValidLedgerEntry(request.resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['reversed'])
+        && resource.data.reversed == false
+        && request.resource.data.reversed == true
+        && (
+          isAdmin()
+          || (resource.data.type == 'shield_redeem'
+              && isHalaqaAllowed(resource.data.halaqaId))
+        );
+      allow delete: if false;
+    }
+
+    match /warehouse/{termId} {
+      allow get, list: if isAdmin();
+      allow create: if isAdmin()
+        && isValidWarehouse(request.resource.data)
+        && request.resource.data.termId == termId
+        && request.resource.data.get('updatedBy', '').lower() == myEmail()
+        && termExists(termId);
+      allow update: if isAdmin()
+        && isValidWarehouse(request.resource.data)
+        && areImmutableFieldsUnchanged(['termId', 'initialCards', 'initialShields'])
+        && request.resource.data.get('updatedBy', '').lower() == myEmail();
+      allow delete: if false;
+    }
+
+    // Default deny everything else
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}

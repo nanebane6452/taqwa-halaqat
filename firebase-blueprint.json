@@ -1,0 +1,141 @@
+{
+  "entities": {
+    "MetaConfig": {
+      "title": "MetaConfig",
+      "description": "Global mosque configuration and active term pointer",
+      "type": "object",
+      "properties": {
+        "mosqueName": { "type": "string", "maxLength": 120 },
+        "activeTermId": { "type": "string", "maxLength": 80 },
+        "activeTermName": { "type": "string", "maxLength": 120 },
+        "seededAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["mosqueName", "activeTermId", "activeTermName"]
+    },
+    "Member": {
+      "title": "Member",
+      "description": "Allowlisted Google account keyed by lowercased email with multi-role flags",
+      "type": "object",
+      "properties": {
+        "email": { "type": "string", "maxLength": 160 },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "isManager": { "type": "boolean" },
+        "isAdmin": { "type": "boolean" },
+        "halaqaIds": { "type": "array", "description": "Full active-term halaqa document IDs ({termId}__{slug})" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["email", "isManager", "isAdmin", "halaqaIds"]
+    },
+    "Term": {
+      "title": "Term",
+      "description": "Academic/mosque term container for clean resets",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 120 },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "name", "active"]
+    },
+    "Halaqa": {
+      "title": "Halaqa",
+      "description": "Mosque halaqa metadata and student ordering",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 120 },
+        "slug": { "type": "string", "maxLength": 80 },
+        "termId": { "type": "string", "maxLength": 80 },
+        "name": { "type": "string", "maxLength": 120 },
+        "teacherName": { "type": "string", "maxLength": 160 },
+        "sortMode": { "type": "string", "maxLength": 20 },
+        "studentOrder": { "type": "array" },
+        "createdAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "slug", "termId", "name"]
+    },
+    "Student": {
+      "title": "Student",
+      "description": "Student record scoped to a term and halaqa",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "termId": { "type": "string", "maxLength": 80 },
+        "halaqaId": { "type": "string", "maxLength": 120 },
+        "name": { "type": "string", "maxLength": 120 },
+        "baseShieldIndex": { "type": "integer" },
+        "baseline": { "type": "object" },
+        "checkpoint": { "type": "object" },
+        "archived": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 64 }
+      },
+      "required": ["id", "termId", "halaqaId", "name", "baseShieldIndex", "archived"]
+    },
+    "Session": {
+      "title": "Session",
+      "description": "Weekly Saturday session keyed by {halaqaId}__{weekIso} (where halaqaId is {termId}__{slug})",
+      "type": "object",
+      "properties": {
+        "termId": { "type": "string", "maxLength": 80 },
+        "halaqaId": { "type": "string", "maxLength": 120 },
+        "weekIso": { "type": "string", "maxLength": 20 },
+        "status": { "type": "string", "maxLength": 20 },
+        "submittedAt": { "type": "string", "maxLength": 64 },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 },
+        "updatedByEmail": { "type": "string", "maxLength": 160 },
+        "records": { "type": "object" }
+      },
+      "required": ["termId", "halaqaId", "weekIso", "status"]
+    },
+    "LedgerEntry": {
+      "title": "LedgerEntry",
+      "description": "Immutable-style audit ledger for shield redemptions and card swaps",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 100 },
+        "termId": { "type": "string", "maxLength": 80 },
+        "halaqaId": { "type": "string", "maxLength": 80 },
+        "studentId": { "type": "string", "maxLength": 80 },
+        "studentName": { "type": "string", "maxLength": 120 },
+        "type": { "type": "string", "maxLength": 30 },
+        "shieldIndex": { "type": "integer" },
+        "shieldName": { "type": "string", "maxLength": 80 },
+        "deducted": { "type": "object" },
+        "added": { "type": "object" },
+        "reversed": { "type": "boolean" },
+        "createdAt": { "type": "string", "maxLength": 64 },
+        "createdBy": { "type": "string", "maxLength": 160 },
+        "createdByEmail": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["id", "termId", "halaqaId", "studentId", "type", "reversed", "createdAt"]
+    },
+    "Warehouse": {
+      "title": "Warehouse",
+      "description": "Mosque-wide card and shield inventory doc per term",
+      "type": "object",
+      "properties": {
+        "termId": { "type": "string", "maxLength": 80 },
+        "initialCards": { "type": "object" },
+        "initialShields": { "type": "object" },
+        "cardAdjustments": { "type": "object" },
+        "shieldAdjustments": { "type": "object" },
+        "batches": { "type": "array" },
+        "updatedAt": { "type": "string", "maxLength": 64 },
+        "updatedBy": { "type": "string", "maxLength": 160 }
+      },
+      "required": ["termId", "initialCards", "initialShields", "cardAdjustments", "shieldAdjustments", "batches"]
+    }
+  },
+  "firestore": {
+    "/meta/{docId}": { "schema": "MetaConfig", "description": "Active term configuration" },
+    "/members/{emailKey}": { "schema": "Member", "description": "Authorized Google accounts and roles" },
+    "/terms/{termId}": { "schema": "Term", "description": "Mosque terms" },
+    "/halaqas/{halaqaId}": { "schema": "Halaqa", "description": "Halaqas per term" },
+    "/students/{studentId}": { "schema": "Student", "description": "Students per term" },
+    "/sessions/{sessionId}": { "schema": "Session", "description": "Weekly Saturday scoring records" },
+    "/ledger/{entryId}": { "schema": "LedgerEntry", "description": "Shield handover & swap audit ledger" },
+    "/warehouse/{termId}": { "schema": "Warehouse", "description": "Central mosque inventory per term" }
+  }
+}

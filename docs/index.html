@@ -1,0 +1,820 @@
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#065F46" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="حلقات التقوى" />
+  <title>جامع التقوى — منظومة الحلقات</title>
+  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
+  <link rel="apple-touch-icon" href="./icon.svg" />
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div id="app">
+    <!-- Loading / Boot Gate -->
+    <div id="loadingScreen" class="gate-screen">
+      <div class="gate-card">
+        <img src="./icon.svg" alt="" class="gate-icon" />
+        <h1 class="gate-title">جامع التقوى</h1>
+        <p class="gate-sub">جارٍ تجهيز منظومة الحلقات...</p>
+      </div>
+    </div>
+
+    <!-- Sign-In Gate -->
+    <div id="authScreen" class="gate-screen hidden">
+      <div class="gate-card">
+        <img src="./icon.svg" alt="" class="gate-icon" />
+        <h1 class="gate-title">جامع التقوى — منظومة الحلقات</h1>
+        <p class="gate-sub">سجّل دخولك مرة واحدة بحساب جوجل المعتمد. بعد الدخول يعمل التطبيق حتى مع ضعف أو انقطاع الإنترنت داخل المسجد.</p>
+        <button id="googleSignInBtn" type="button" class="btn-google-signin">تسجيل الدخول بحساب جوجل</button>
+        <p id="authErrorText" class="gate-error hidden" role="alert"></p>
+        <a id="openInBrowserLink" class="gate-link-btn hidden" target="_blank" rel="noopener noreferrer">فتح في المتصفح لتسجيل الدخول</a>
+      </div>
+    </div>
+
+    <!-- Unauthorized Gate -->
+    <div id="unauthScreen" class="gate-screen hidden">
+      <div class="gate-card">
+        <img src="./icon.svg" alt="" class="gate-icon" />
+        <h1 class="gate-title">الحساب غير مُضاف بعد</h1>
+        <p class="gate-sub">يرجى إرسال البريد التالي لمدير حلقات جامع التقوى لإضافتك وتحديد صلاحياتك:</p>
+        <div id="unauthEmailPill" class="gate-email-pill"></div>
+        <button id="unauthSwitchBtn" type="button" class="btn-outline-full">تبديل الحساب / تسجيل الخروج</button>
+      </div>
+    </div>
+
+    <!-- Main App Shell (rendered once authenticated & authorized) -->
+    <div id="mainShell" class="hidden" style="display:flex;flex-direction:column;min-height:100dvh">
+      <!-- Header -->
+      <header id="brandHeader" class="brand-header">
+        <div id="headerTitleWrap" class="header-brand">
+          <h1 id="headerTitleText" class="header-title">حلقة عبدالله بن عباس</h1>
+          <span id="syncDot" class="sync-dot" title="متصل" aria-label="حالة الاتصال"></span>
+        </div>
+        <button id="headerRightBtn" type="button" class="btn-header-pill">
+          <span id="headerRightLabel">⚙️ بيانات الحلقة</span>
+          <span id="headerPendingDot" class="header-badge-dot hidden tabular">0</span>
+        </button>
+      </header>
+
+      <div id="offlineBanner" class="offline-banner hidden" role="status">
+        وضع أوفلاين — يتم الحفظ محلياً وستُزامَن البيانات تلقائياً عند عودة الإنترنت
+      </div>
+
+      <!-- Sticky Single-Line Control Bar (Teacher Scoring View ONLY) -->
+      <div id="stickyControlBar" class="sticky-control-bar">
+        <div class="control-row">
+          <button id="openDatePickerBtn" type="button" class="date-picker-trigger tabular" aria-haspopup="dialog">📅 سبت ▾</button>
+          <button id="searchToggleBtn" type="button" class="search-trigger-btn" aria-expanded="false">
+            <span aria-hidden="true">🔍</span>
+            <span id="searchTriggerText" class="search-trigger-text">بحث عن اسم</span>
+          </button>
+          <span id="progressPill" class="progress-pill tabular">تم 0 / 0</span>
+        </div>
+        <div id="searchDrawer" class="search-drawer hidden">
+          <div class="search-box">
+            <input id="searchInput" type="search" class="search-input" placeholder="اكتب اسم الطالب للبحث..." aria-label="ابحث عن اسم الطالب" autocomplete="off" />
+            <button id="searchClearBtn" type="button" class="search-clear" aria-label="مسح وإغلاق البحث">✕</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- ==================== VIEW 1: TEACHER SCORING ==================== -->
+      <div id="teacherScoringView">
+        <div id="reassureBanner" class="reassure-banner hidden" role="status"></div>
+        <main class="main-content">
+          <section aria-labelledby="unscoredHeading">
+            <div class="section-header">
+              <h2 id="unscoredHeading" class="section-title">
+                <span>لم يُرصد بعد</span>
+                <span id="unscoredCount" class="count-chip tabular">0</span>
+              </h2>
+              <span class="section-hint">المس الطالب للرصد</span>
+            </div>
+            <div id="unscoredList" class="students-group"></div>
+          </section>
+
+          <section id="scoredSection" class="hidden" aria-labelledby="scoredHeading">
+            <div class="section-header">
+              <h2 id="scoredHeading" class="section-title is-done">
+                <span>تم رصدهم ✅</span>
+                <span id="scoredCount" class="count-chip tabular">0</span>
+              </h2>
+              <span class="section-hint">المس للتعديل</span>
+            </div>
+            <div id="scoredList" class="students-group"></div>
+          </section>
+        </main>
+      </div>
+
+      <!-- ==================== VIEW 2: «⚙️ بيانات الحلقة» HUB & SUB-SCREENS ==================== -->
+      <main id="halaqaView" class="mode-content hidden">
+        <!-- Hub -->
+        <div id="halaqaHubSection" style="display:flex;flex-direction:column;gap:12px">
+          <div id="hubSnapshot" class="hub-snapshot"></div>
+
+          <!-- Role Switchers (strictly inside settings, per user request!) -->
+          <div id="hubRoleCard" class="role-switch-card hidden">
+            <div id="hubHalaqaPickerWrap" class="form-field hidden">
+              <label for="hubHalaqaSelect" class="form-label">الحلقة النشطة:</label>
+              <select id="hubHalaqaSelect" class="select-input"></select>
+            </div>
+            <div id="hubRoleButtons" class="role-btn-row"></div>
+          </div>
+
+          <div class="hub-grid">
+            <button type="button" class="hub-tile" data-hub-nav="stats">
+              <span class="hub-tile-icon" aria-hidden="true">📊</span>
+              <div>
+                <div class="hub-tile-title">الإحصائيات والتشارتات</div>
+                <div class="hub-tile-sub">مقياس المتوسط، الدروع وفارس الشهر</div>
+              </div>
+            </button>
+            <button type="button" class="hub-tile" data-hub-nav="roster">
+              <span class="hub-tile-icon" aria-hidden="true">👥</span>
+              <div>
+                <div class="hub-tile-title">بيانات وأرصدة الطلاب</div>
+                <div id="hubRosterSub" class="hub-tile-sub">ترتيب، تعديل وإضافة</div>
+              </div>
+            </button>
+            <button type="button" id="hubShieldsTile" class="hub-tile" data-hub-nav="shields">
+              <span id="hubShieldsBadge" class="hub-badge hidden tabular">0</span>
+              <span class="hub-tile-icon" aria-hidden="true">🏆</span>
+              <div>
+                <div class="hub-tile-title">الدروع والتسليم</div>
+                <div id="hubShieldsSub" class="hub-tile-sub">المؤهّلون وتأكيد التسليم</div>
+              </div>
+            </button>
+            <button type="button" class="hub-tile" data-hub-nav="weeks">
+              <span class="hub-tile-icon" aria-hidden="true">📅</span>
+              <div>
+                <div class="hub-tile-title">سجل الأسابيع السابقة</div>
+                <div id="hubWeeksSub" class="hub-tile-sub">فتح أي سبت سابق</div>
+              </div>
+            </button>
+          </div>
+
+          <button id="hubOpenParentsReportBtn" type="button" class="btn-wa-entry">📲 تقارير واتساب للأهالي</button>
+          <button id="hubOpenBulkAuditBtn" type="button" class="btn-outline-full">📋 جرد ومطابقة سريعة للحلقة</button>
+
+          <div class="panel-card" style="padding:10px 12px;gap:8px">
+            <p id="hubAccountEmail" class="panel-meta" style="text-align:center;direction:ltr"></p>
+            <button id="hubSignOutBtn" type="button" class="btn-outline-full" style="min-height:42px;color:#b91c1c;border-color:rgba(220,38,38,0.35)">🚪 تبديل الحساب / تسجيل الخروج</button>
+          </div>
+        </div>
+
+        <!-- Sub: Stats -->
+        <div id="halaqaStatsSection" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+          <section class="panel-card">
+            <div class="panel-title-row">
+              <h2 class="panel-title">مقياس متوسط إعطاء الكروت</h2>
+              <span id="avgStatusPill" class="avg-status-pill is-ideal">ضمن الحد</span>
+            </div>
+            <div id="avgKpiGrid" class="stats-grid-2"></div>
+            <div id="avgGaugeWrap"></div>
+            <div id="weeklyAvgChartWrap" class="chart-wrap"></div>
+          </section>
+
+          <section class="panel-card">
+            <div class="panel-title-row">
+              <h2 class="panel-title">🛡️ توزيع الطلاب على الدروع</h2>
+              <span class="panel-meta">المس الدرع للأسماء</span>
+            </div>
+            <div id="shieldDistList" class="shield-dist-list"></div>
+          </section>
+
+          <section class="panel-card">
+            <h2 class="panel-title">🏆 الأعلى في المجمل وفارس الشهر</h2>
+            <div id="overallTopBox" class="champion-box is-overall"></div>
+            <div id="currentMonthChampBox" class="champion-box is-month"></div>
+            <button id="openMonthlyWaFromStatsBtn" type="button" class="btn-wa-entry" style="min-height:44px;font-size:14px">📲 رسالة فارس الشهر للأهالي</button>
+            <div id="pastMonthsWrap" class="hidden" style="display:flex;flex-direction:column;gap:6px">
+              <p class="panel-meta" style="font-weight:800;color:var(--ink)">فرسان الأشهر الفائتة:</p>
+              <div id="pastMonthsList" class="past-months-list"></div>
+            </div>
+          </section>
+
+          <section class="panel-card">
+            <h2 class="panel-title">🏆 ترتيب طلاب الحلقة</h2>
+            <div class="seg-toggle cols-4">
+              <button type="button" id="rankModeAllBtn" class="seg-toggle-btn" aria-pressed="true">المجمل</button>
+              <button type="button" id="rankModeMonthBtn" class="seg-toggle-btn" aria-pressed="false">فارس الشهر</button>
+              <button type="button" id="rankModeWeekBtn" class="seg-toggle-btn" aria-pressed="false">الأسبوع</button>
+              <button type="button" id="rankModeAvgBtn" class="seg-toggle-btn" aria-pressed="false">متوسط الطالب</button>
+            </div>
+            <p id="leaderboardNote" class="panel-meta"></p>
+            <div id="leaderboardList" class="bar-chart-list"></div>
+          </section>
+        </div>
+
+        <!-- Sub: Roster & Sorting -->
+        <div id="halaqaRosterSection" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+          <section class="panel-card">
+            <div class="panel-title-row">
+              <h2 class="panel-title">الطلاب والأرصدة الحالية</h2>
+              <button id="openAddStudentBtn" type="button" class="btn-add-compact">+ طالب جديد</button>
+            </div>
+            <p id="halaqaStudentsMeta" class="panel-meta"></p>
+            <div>
+              <p class="form-label" style="margin-bottom:5px">ترتيب الأسماء في الرصد والقائمة:</p>
+              <div class="seg-toggle">
+                <button type="button" id="rosterSortAlphaBtn" class="seg-toggle-btn" aria-pressed="true">أبجدي تلقائي</button>
+                <button type="button" id="rosterSortCustomBtn" class="seg-toggle-btn" aria-pressed="false">ترتيب خاص</button>
+              </div>
+            </div>
+            <input id="halaqaStudentFilter" type="search" class="filter-input" placeholder="🔍 ابحث في قائمة الطلاب..." autocomplete="off" />
+            <div id="halaqaRosterList" class="roster-list"></div>
+            <details id="archivedStudentsDetails" class="accordion-item hidden">
+              <summary>
+                <span>الطلاب المؤرشفون</span>
+                <span id="archivedCountBadge" class="summary-badge tabular">0</span>
+              </summary>
+              <div class="details-body">
+                <p class="panel-meta">مخفيون من الرصد اليومي مع حفظ متوسطات الأشهر الفائتة وسجل فرسان الشهر.</p>
+                <div id="archivedStudentsList" class="roster-list"></div>
+              </div>
+            </details>
+          </section>
+        </div>
+
+        <!-- Sub: Shields & Handover (Teacher fallback when Admin absent) -->
+        <div id="halaqaShieldsSection" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+          <section id="eligibleShieldsCard" class="panel-card is-amber hidden">
+            <h2 class="panel-title" style="color:#92400e">مؤهّلون لاستلام درع (لا يتغيّر الدرع إلا بالتأكيد)</h2>
+            <p class="panel-meta">إن سلّم الإداري الدرع يختفي تلقائياً من هنا. وإذا لم يكن الإداري موجوداً يمكنك تأكيد التسليم بنفسك:</p>
+            <div id="eligibleShieldsList" class="bar-chart-list"></div>
+          </section>
+          <section class="panel-card">
+            <div class="panel-title-row">
+              <h2 class="panel-title">تقدم الطلاب نحو الدرع القادم</h2>
+              <span class="panel-meta">الأقرب أولاً</span>
+            </div>
+            <div id="shieldProgressList" class="bar-chart-list"></div>
+          </section>
+        </div>
+
+        <!-- Sub: Past Weeks -->
+        <div id="halaqaWeeksSection" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+          <section class="panel-card">
+            <div class="panel-title-row">
+              <h2 class="panel-title">الأسابيع المسجَّلة والسابقة</h2>
+              <span class="panel-meta">المس أي أسبوع لفتحه</span>
+            </div>
+            <div id="pastWeeksList" class="week-log-list"></div>
+          </section>
+        </div>
+      </main>
+
+      <!-- ==================== VIEW 3: «🟣 وضع الإداري» ==================== -->
+      <div id="adminModeView" class="hidden" style="display:flex;flex-direction:column;flex:1">
+        <div class="mode-tabs">
+          <div class="seg-toggle cols-3">
+            <button type="button" id="adminTabEligibleBtn" class="seg-toggle-btn" aria-pressed="true">المؤهّلون</button>
+            <button type="button" id="adminTabSwapBtn" class="seg-toggle-btn" aria-pressed="false">بحث وتبديل</button>
+            <button type="button" id="adminTabInvBtn" class="seg-toggle-btn" aria-pressed="false">المخزون</button>
+          </div>
+        </div>
+
+        <main class="mode-content">
+          <!-- Admin Tab 1: Table Prep & Eligible Students -->
+          <div id="adminEligiblePanel" style="display:flex;flex-direction:column;gap:12px">
+            <section class="panel-card" style="background:rgba(55,48,163,0.06);border-color:rgba(55,48,163,0.3)">
+              <h2 class="panel-title" style="color:#3730a3">مُجهّز الطاولة لليوم</h2>
+              <p id="adminPrepSummary" class="panel-meta"></p>
+              <div id="adminPrepChips" class="prep-chips"></div>
+            </section>
+
+            <section class="panel-card">
+              <h2 class="panel-title">المؤهّلون لاستلام الدروع الآن</h2>
+              <div id="adminEligibleList" class="bar-chart-list"></div>
+            </section>
+
+            <section class="panel-card">
+              <h2 class="panel-title">آخر 10 عمليات تبديل وتسليم</h2>
+              <div id="adminRecentLedger" class="bar-chart-list"></div>
+            </section>
+          </div>
+
+          <!-- Admin Tab 2: Mosque-Wide Search + 5-Box Check + 2-Row Visual Swap -->
+          <div id="adminSwapPanel" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+            <section class="panel-card">
+              <div class="panel-title-row">
+                <h2 class="panel-title">بحث شامل في كل حلقات المسجد</h2>
+                <button id="adminAddStudentBtn" type="button" class="btn-add-compact" style="background:#3730a3">+ طالب</button>
+              </div>
+              <input id="adminSearchInput" type="search" class="filter-input" placeholder="🔍 اكتب أول حرفين من اسم الطالب..." autocomplete="off" />
+              <div id="adminSearchResults" class="roster-list"></div>
+            </section>
+
+            <section id="adminSelectedStudentCard" class="panel-card hidden"></section>
+          </div>
+
+          <!-- Admin Tab 3: Central Mosque Warehouse -->
+          <div id="adminInvPanel" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+            <div id="adminInvContainer" style="display:flex;flex-direction:column;gap:12px"></div>
+          </div>
+        </main>
+      </div>
+
+      <!-- ==================== VIEW 4: «🟤 لوحة المدير» ==================== -->
+      <div id="managerModeView" class="hidden" style="display:flex;flex-direction:column;flex:1">
+        <div class="mode-tabs">
+          <div class="seg-toggle cols-4">
+            <button type="button" id="mgrTabOverviewBtn" class="seg-toggle-btn" aria-pressed="true">نظرة عامة</button>
+            <button type="button" id="mgrTabInvBtn" class="seg-toggle-btn" aria-pressed="false">المخزون</button>
+            <button type="button" id="mgrTabAccessBtn" class="seg-toggle-btn" aria-pressed="false">الصلاحيات</button>
+            <button type="button" id="mgrTabDataBtn" class="seg-toggle-btn" aria-pressed="false">البيانات</button>
+          </div>
+        </div>
+
+        <main class="mode-content">
+          <!-- Mgr Tab 1: Overview (Overdue Radar, Monthly Averages, Accumulation Detector) -->
+          <div id="mgrOverviewPanel" style="display:flex;flex-direction:column;gap:12px">
+            <section id="mgrRadarCard" class="panel-card is-alert">
+              <h2 class="panel-title" style="color:#b91c1c">رادار المتأخرين والتذكير الفوري</h2>
+              <div id="mgrRadarList" class="bar-chart-list"></div>
+            </section>
+
+            <section class="panel-card">
+              <div class="panel-title-row">
+                <h2 id="mgrMonthAvgTitle" class="panel-title">المتوسط الشهري لكل حلقة (4.5 – 5.8)</h2>
+              </div>
+              <p class="panel-meta">المس أي حلقة للدخول إليها أو تعديل طلابها</p>
+              <div id="mgrHalaqasList" class="bar-chart-list"></div>
+            </section>
+
+            <section class="panel-card is-amber">
+              <h2 class="panel-title" style="color:#92400e">كاشف تراكم الكروت بدون تبديل لدروع</h2>
+              <div id="mgrAccumList" class="bar-chart-list"></div>
+            </section>
+          </div>
+
+          <!-- Mgr Tab 2: Warehouse -->
+          <div id="mgrInvPanel" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+            <div id="mgrInvContainer" style="display:flex;flex-direction:column;gap:12px"></div>
+          </div>
+
+          <!-- Mgr Tab 3: Halaqas & Members/Roles -->
+          <div id="mgrAccessPanel" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+            <section class="panel-card">
+              <div class="panel-title-row">
+                <h2 class="panel-title">إدارة الحلقات</h2>
+                <button id="mgrAddHalaqaBtn" type="button" class="btn-add-compact">+ حلقة جديدة</button>
+              </div>
+              <div id="mgrManageHalaqasList" class="bar-chart-list"></div>
+            </section>
+
+            <section class="panel-card">
+              <div class="panel-title-row">
+                <h2 class="panel-title">الحسابات والصلاحيات (جوجل)</h2>
+                <button id="mgrAddMemberBtn" type="button" class="btn-add-compact" style="background:#292524;color:#fde68a">+ حساب</button>
+              </div>
+              <p class="panel-meta">أضف إيميل أي أستاذ أو إداري أو مدير — يمكن لشخص واحد حمل أكثر من صلاحية.</p>
+              <div id="mgrMembersList" class="bar-chart-list"></div>
+            </section>
+          </div>
+
+          <!-- Mgr Tab 4: Export Backup & Clean Term Reset -->
+          <div id="mgrDataPanel" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+            <section class="panel-card">
+              <h2 class="panel-title">نسخة احتياطية Excel / CSV</h2>
+              <p class="panel-meta">تنزيل ملف يضم جميع الحلقات والطلاب والدروع والأرصدة والمتوسطات الشهرية لحفظه على جهازك.</p>
+              <button id="mgrExportCsvBtn" type="button" class="btn-wa-entry">📥 تصدير نسخة احتياطية (CSV)</button>
+            </section>
+
+            <section class="panel-card is-alert">
+              <h2 class="panel-title" style="color:#b91c1c">تصفير البيانات التجريبية وبدء دورة نظيفة</h2>
+              <p class="panel-meta">ينقل فقط <strong>أسماء الحلقات والأساتذة والطلاب النشطين</strong> إلى دورة جديدة بأرصدة ودروع صفرية، مع الاحتفاظ بأرشيف الدورة السابقة.</p>
+              <div class="form-field">
+                <label for="newTermNameInput" class="form-label">اسم الدورة الجديدة:</label>
+                <input id="newTermNameInput" type="text" class="text-input" value="دورة جامع التقوى الجديدة" autocomplete="off" />
+              </div>
+              <button id="mgrResetInitBtn" type="button" class="btn-danger-outline">بدء دورة نظيفة (نقل الأسماء فقط)</button>
+              <div id="mgrResetConfirmRow" class="btn-row-2 hidden">
+                <button id="mgrResetCancelBtn" type="button" class="btn-cancel">إلغاء</button>
+                <button id="mgrResetConfirmBtn" type="button" class="btn-danger-solid">تأكيد البدء بدورة نظيفة</button>
+              </div>
+            </section>
+
+            <section class="panel-card">
+              <p id="mgrAccountEmail" class="panel-meta" style="text-align:center;direction:ltr"></p>
+              <button id="mgrSignOutBtn" type="button" class="btn-outline-full" style="color:#b91c1c">🚪 تبديل الحساب / تسجيل الخروج</button>
+            </section>
+          </div>
+        </main>
+      </div>
+
+      <!-- Sticky Bottom Footer (Teacher Scoring ONLY) -->
+      <footer id="listFooter" class="list-footer">
+        <button id="openSubmitBtn" type="button" class="btn-submit-main">إرسال الكروت للإدارة</button>
+        <div id="sentCalmBar" class="sent-calm-bar hidden">
+          <span class="sent-calm-text">✅ تم إرسال الكروت للإدارة</span>
+          <div class="sent-calm-actions">
+            <button id="openParentsChipBtn" type="button" class="btn-summary-chip is-wa">📲 للأهالي</button>
+            <button id="openSummaryChipBtn" type="button" class="btn-summary-chip">ملخص</button>
+          </div>
+        </div>
+      </footer>
+    </div>
+
+    <!-- ==================== DIALOGS ==================== -->
+
+    <!-- Date Picker -->
+    <dialog id="datePickerDialog" class="sheet-dialog" aria-labelledby="datePickerTitle">
+      <div class="sheet-drag-zone"><div class="sheet-handle"></div></div>
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="datePickerTitle" class="dialog-title">اختر يوم السبت</h1>
+          <p id="datePickerSubtitle" class="dialog-subtitle"></p>
+        </div>
+        <button id="datePickerCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div id="datePickerList" class="week-log-list"></div>
+        <details id="olderDateDetails" class="accordion-item">
+          <summary><span>تاريخ سبت أقدم</span></summary>
+          <div class="details-body">
+            <input id="olderDateInput" type="date" class="text-input" />
+            <p id="olderDateError" class="inline-error" role="alert"></p>
+            <button id="openOlderDateBtn" type="button" class="btn-primary-flex" style="width:100%">فتح التاريخ</button>
+          </div>
+        </details>
+      </div>
+    </dialog>
+
+    <!-- Focus Card Sheet -->
+    <dialog id="studentSheet" class="sheet-dialog" aria-labelledby="studentSheetTitle">
+      <div class="sheet-drag-zone"><div class="sheet-handle"></div></div>
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="studentSheetTitle" class="dialog-title">اسم الطالب</h1>
+          <p id="studentSheetShield" class="dialog-subtitle"></p>
+        </div>
+        <div class="dialog-header-side">
+          <span id="sheetTotalPill" class="sheet-total-pill tabular">0</span>
+          <button id="sheetCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+        </div>
+      </div>
+      <div class="dialog-body">
+        <div id="sheetEligibleBanner" class="upgrade-banner hidden"></div>
+        <div class="sheet-status-row">
+          <button id="sheetAttendanceBtn" type="button" class="btn-attendance">غائب</button>
+          <button id="sheetUndoBtn" type="button" class="btn-sheet-undo hidden">↩ تراجع</button>
+        </div>
+        <div id="sheetCoreCards" class="core-cards-list"></div>
+        <details id="extrasDetails" class="accordion-item">
+          <summary>
+            <span>كروت إضافية</span>
+            <span id="extrasSummaryBadge" class="summary-badge hidden tabular">0</span>
+          </summary>
+          <div class="details-body">
+            <div class="extra-row">
+              <div class="extra-row-info">
+                <div class="extra-row-title">🌟 الكرت الذهبي</div>
+                <div class="extra-row-hint">جوكر (1 ← 1) · منفصل عن دليل الخير</div>
+              </div>
+              <div class="extra-stepper">
+                <button type="button" id="goldDecBtn" class="stepper-btn" data-extra-op="dec" data-extra-key="gold" aria-label="إنقاص الذهبي">−</button>
+                <span id="extraValGold" class="stepper-val tabular">—</span>
+                <button type="button" class="stepper-btn is-plus-gold" data-extra-op="inc" data-extra-key="gold" aria-label="زيادة الذهبي">+</button>
+              </div>
+            </div>
+            <div class="extra-row">
+              <div class="extra-row-info">
+                <div class="extra-row-title">🤝 كرت دليل الخير</div>
+                <div class="extra-row-hint">لمن دعا صديقاً للحلقة — يُحتسب 7 ذهبي في الدروع وفارس الشهر</div>
+              </div>
+              <div class="extra-stepper">
+                <button type="button" id="dalilUndoBtn" class="btn-dalil-undo hidden" data-dalil-op="dec" aria-label="إنقاص دليل الخير">−</button>
+                <span id="extraValDalil" class="stepper-val tabular hidden">1</span>
+                <button type="button" id="dalilAddBtn" class="btn-dalil-add" data-dalil-op="inc">+1 دليل الخير</button>
+              </div>
+            </div>
+            <p id="dalilHintMsg" class="panel-meta hidden" style="color:#065F46;font-weight:800;text-align:center"></p>
+            <div class="extra-row">
+              <div class="extra-row-info">
+                <div class="extra-row-title">🟥 الكرت الأحمر (تنبيه)</div>
+                <div class="extra-row-hint">لا يخصم تلقائياً — يمكنك إنقاص كرت يدوياً أعلاه إذا أردت</div>
+              </div>
+              <div class="extra-stepper">
+                <button type="button" class="stepper-btn" data-extra-op="dec" data-extra-key="red" aria-label="إنقاص الأحمر">−</button>
+                <span id="extraValRed" class="stepper-val tabular">0</span>
+                <button type="button" class="stepper-btn is-plus-red" data-extra-op="inc" data-extra-key="red" aria-label="زيادة الأحمر">+</button>
+              </div>
+            </div>
+            <p id="redManualHint" class="panel-meta hidden" style="color:#b91c1c;font-weight:700;text-align:center">لا يخصم تلقائياً — أنقص بطاقة يدوياً من البطاقات أعلاه إذا رأيت ذلك</p>
+            <details id="swapDetails" class="accordion-item nested">
+              <summary>
+                <span>تبديل كروت (للحالات النادرة)</span>
+                <span id="swapSummaryBadge" class="summary-badge hidden tabular">0</span>
+              </summary>
+              <div class="details-body">
+                <p class="form-label">1. من كرت:</p>
+                <div id="swapFromPills" class="pill-wrap"></div>
+                <p class="form-label">2. إلى كرت:</p>
+                <div id="swapToPills" class="pill-wrap"></div>
+                <div id="swapRuleBanner" class="swap-calc-banner">3 ⟵ 1</div>
+                <div id="swapMultGrid" class="swap-mult-grid"></div>
+                <button id="addSwapBtn" type="button" class="btn-indigo-full">+ تسجيل التبديل</button>
+                <p id="swapErrorText" class="inline-error" role="alert"></p>
+                <div id="swapsRecordedList" style="display:flex;flex-direction:column;gap:5px"></div>
+              </div>
+            </details>
+          </div>
+        </details>
+      </div>
+      <div class="dialog-footer">
+        <button id="sheetDoneBtn" type="button" class="btn-sheet-done">تم ✓</button>
+        <button id="sheetNextBtn" type="button" class="btn-sheet-next">التالي ⬅</button>
+      </div>
+    </dialog>
+
+    <!-- Parents WhatsApp Reports (Copy-Only, 2 Tabs) -->
+    <dialog id="parentsReportDialog" class="sheet-dialog" aria-labelledby="parentsReportTitle">
+      <div class="sheet-drag-zone"><div class="sheet-handle"></div></div>
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="parentsReportTitle" class="dialog-title">📲 تقارير واتساب للأهالي</h1>
+          <p id="parentsReportSub" class="dialog-subtitle"></p>
+        </div>
+        <button id="parentsReportCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div class="seg-toggle">
+          <button type="button" id="waTabWeeklyBtn" class="seg-toggle-btn" aria-pressed="true">تقرير الأسبوع</button>
+          <button type="button" id="waTabMonthlyBtn" class="seg-toggle-btn" aria-pressed="false">رسالة فارس الشهر</button>
+        </div>
+
+        <div id="waWeeklyControls" style="display:flex;flex-direction:column;gap:8px">
+          <div class="seg-toggle">
+            <button type="button" class="seg-toggle-btn" data-rep-detail="none" aria-pressed="true">أسماء فقط</button>
+            <button type="button" class="seg-toggle-btn" data-rep-detail="total" aria-pressed="false">مع عدد الكروت</button>
+          </div>
+          <label class="check-row"><span>🥇 إبراز أوائل هذا الأسبوع</span><input type="checkbox" id="repShowTop3" checked /></label>
+          <label class="check-row"><span>🤝 ذكر «دليل الخير» (إن وُجد)</span><input type="checkbox" id="repShowDalil" checked /></label>
+          <label class="check-row"><span>🌟 ذكر «الكرت الذهبي» (إن وُجد)</span><input type="checkbox" id="repShowGold" checked /></label>
+          <label class="check-row"><span>🟥 ذكر «الكرت الأحمر» (إن وُجد)</span><input type="checkbox" id="repShowRed" checked /></label>
+        </div>
+
+        <div id="waMonthlyControls" class="hidden" style="display:flex;flex-direction:column;gap:8px">
+          <select id="repMonthSelect" class="select-input"></select>
+          <div class="seg-toggle cols-3">
+            <button type="button" class="seg-toggle-btn" data-month-mode="auto" aria-pressed="true">تلقائي</button>
+            <button type="button" class="seg-toggle-btn" data-month-mode="race" aria-pressed="false">سباق جارٍ</button>
+            <button type="button" class="seg-toggle-btn" data-month-mode="final" aria-pressed="false">الفائز الختامي</button>
+          </div>
+          <label class="check-row"><span>🔢 ذكر عدد الكروت بجانب الأسماء</span><input type="checkbox" id="repMonthlyShowCounts" checked /></label>
+        </div>
+
+        <div>
+          <p class="form-label" style="margin-bottom:5px">معاينة الرسالة الجاهزة:</p>
+          <div id="waPreviewBox" class="wa-preview-box"></div>
+        </div>
+      </div>
+      <div class="dialog-footer">
+        <button id="waCopyBtn" type="button" class="btn-primary-flex" style="width:100%">📋 نسخ الرسالة</button>
+      </div>
+    </dialog>
+
+    <!-- Submit / Summary Dialog -->
+    <dialog id="submitDialog" class="center-dialog" aria-labelledby="submitDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="submitDialogTitle" class="dialog-title">مراجعة وإرسال الكروت للإدارة</h1>
+          <p id="submitDateLabel" class="dialog-subtitle"></p>
+        </div>
+        <button id="submitCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div id="reviewStatsGrid" class="stats-grid-2"></div>
+        <p id="reviewExtrasLine" class="panel-meta hidden" style="font-weight:800;color:var(--ink)"></p>
+        <p id="absentListHeading" class="form-label"></p>
+        <div id="absentListContainer" class="roster-list"></div>
+      </div>
+      <div class="dialog-footer" style="flex-direction:column">
+        <button id="confirmSubmitBtn" type="button" class="btn-submit-main">إرسال الآن للإدارة ✓</button>
+        <button id="copySummaryBtn" type="button" class="btn-outline-full">نسخ ملخص الإدارة</button>
+      </div>
+    </dialog>
+
+    <!-- Edit Student (Checkpoint, Transfer, Archive) -->
+    <dialog id="editStudentDialog" class="sheet-dialog" aria-labelledby="editStudentTitle">
+      <div class="sheet-drag-zone"><div class="sheet-handle"></div></div>
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="editStudentTitle" class="dialog-title">تعديل بيانات الطالب</h1>
+          <p id="editStudentSubtitle" class="dialog-subtitle"></p>
+        </div>
+        <button id="editStudentCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div class="form-field">
+          <label for="editStudentName" class="form-label">اسم الطالب</label>
+          <input id="editStudentName" type="text" class="text-input" autocomplete="off" />
+        </div>
+        <div id="editHalaqaTransferWrap" class="form-field hidden">
+          <label for="editStudentHalaqa" class="form-label">الحلقة (نقل الطالب بكامل دروعه ورصيده)</label>
+          <select id="editStudentHalaqa" class="select-input"></select>
+        </div>
+        <div class="form-field">
+          <label for="editStudentShield" class="form-label">الدرع الحالي الفعلي</label>
+          <select id="editStudentShield" class="select-input">
+            <option value="0">بدون درع</option>
+            <option value="1">شباب الأرقم</option>
+            <option value="2">رجال الشام</option>
+            <option value="3">شباب الكهف</option>
+            <option value="4">فرسان اليرموك</option>
+            <option value="5">قادة الفتح</option>
+            <option value="6">درع تاج الوقار</option>
+          </select>
+        </div>
+        <div>
+          <p class="form-label" style="margin-bottom:4px">الرصيد الحالي مع الطالب</p>
+          <p class="panel-meta" style="margin-bottom:8px">الحفظ يثبّت نقطة تسوية نظيفة (صفر أرقام سالبة).</p>
+          <div id="editBalancesContainer" class="balance-edit-list"></div>
+        </div>
+        <p id="editStudentError" class="inline-error" role="alert"></p>
+        <details id="archiveStudentDetails" class="accordion-item is-danger">
+          <summary><span>خيارات متقدمة (أرشفة الطالب)</span></summary>
+          <div class="details-body">
+            <p class="panel-meta">أرشفة الطالب تُخفيه من قائمة الرصد اليومي مع حفظ تاريخه ومتوسطات الأشهر الفائتة.</p>
+            <button id="archiveStudentInitBtn" type="button" class="btn-danger-outline">أرشفة الطالب من القائمة</button>
+            <div id="archiveConfirmRow" class="btn-row-2 hidden">
+              <button id="archiveStudentCancelBtn" type="button" class="btn-cancel">إلغاء</button>
+              <button id="archiveStudentConfirmBtn" type="button" class="btn-danger-solid">تأكيد الأرشفة</button>
+            </div>
+          </div>
+        </details>
+      </div>
+      <div class="dialog-footer">
+        <button id="editCancelBtn" type="button" class="btn-cancel">إلغاء</button>
+        <button id="editSaveBtn" type="button" class="btn-primary-flex">حفظ التعديلات ✓</button>
+      </div>
+    </dialog>
+
+    <!-- Add Student Dialog (with optional +3 gold for invited newcomer) -->
+    <dialog id="addStudentDialog" class="center-dialog" aria-labelledby="addStudentTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="addStudentTitle" class="dialog-title">إضافة طالب جديد</h1>
+        </div>
+        <button id="addStudentCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <form id="addStudentForm" novalidate style="display:flex;flex-direction:column;min-height:0;flex:1">
+        <div class="dialog-body">
+          <div class="form-field">
+            <label for="newStudentName" class="form-label">اسم الطالب</label>
+            <input id="newStudentName" type="text" class="text-input" placeholder="مثال: أحمد علي" autocomplete="off" />
+          </div>
+          <div id="newStudentHalaqaWrap" class="form-field hidden">
+            <label for="newStudentHalaqa" class="form-label">الحلقة</label>
+            <select id="newStudentHalaqa" class="select-input"></select>
+          </div>
+          <div class="form-field">
+            <label for="newStudentShield" class="form-label">الدرع الحالي (اختياري)</label>
+            <select id="newStudentShield" class="select-input">
+              <option value="0">بدون درع</option>
+              <option value="1">شباب الأرقم</option>
+              <option value="2">رجال الشام</option>
+              <option value="3">شباب الكهف</option>
+              <option value="4">فرسان اليرموك</option>
+              <option value="5">قادة الفتح</option>
+              <option value="6">درع تاج الوقار</option>
+            </select>
+          </div>
+          <label class="check-row" style="background:rgba(180,83,9,0.08);border-color:rgba(180,83,9,0.28)">
+            <span>جاء بدعوة صديق (تُضاف له 3 بطاقات ذهبية في رصيده)</span>
+            <input type="checkbox" id="newStudentInvitedCheck" />
+          </label>
+          <p id="addStudentError" class="inline-error" role="alert"></p>
+        </div>
+        <div class="dialog-footer">
+          <button id="cancelAddStudentBtn" type="button" class="btn-cancel">إلغاء</button>
+          <button type="submit" class="btn-primary-flex">إضافة الطالب</button>
+        </div>
+      </form>
+    </dialog>
+
+    <!-- Bulk Quick Audit Dialog («جرد ومطابقة سريعة» — Emergency 2-minute sync) -->
+    <dialog id="bulkAuditDialog" class="sheet-dialog" aria-labelledby="bulkAuditTitle">
+      <div class="sheet-drag-zone"><div class="sheet-handle"></div></div>
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="bulkAuditTitle" class="dialog-title">📋 جرد ومطابقة سريعة</h1>
+          <p class="dialog-subtitle">ثبّت الدرع والكروت الفعلية لكل طالب ثم احفظ للجميع مرة واحدة</p>
+        </div>
+        <button id="bulkAuditCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div id="bulkAuditList" style="display:flex;flex-direction:column;gap:9px"></div>
+      </div>
+      <div class="dialog-footer">
+        <button id="bulkAuditSaveBtn" type="button" class="btn-primary-flex" style="width:100%">حفظ الجرد للجميع ✓</button>
+      </div>
+    </dialog>
+
+    <!-- Shield Handover Confirmation Dialog (Non-blocking, exact gold return) -->
+    <dialog id="redeemDialog" class="center-dialog" aria-labelledby="redeemDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="redeemDialogTitle" class="dialog-title">تسليم الدرع واستلام الكروت</h1>
+          <p id="redeemDialogSub" class="dialog-subtitle"></p>
+        </div>
+        <button id="redeemCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body" id="redeemDialogBody"></div>
+      <div class="dialog-footer">
+        <button id="redeemCancelBtn" type="button" class="btn-cancel">إلغاء</button>
+        <button id="redeemConfirmBtn" type="button" class="btn-primary-flex">✓ تم التبديل واستلام الدرع</button>
+      </div>
+    </dialog>
+
+    <!-- Add/Edit Halaqa Dialog (Manager) -->
+    <dialog id="halaqaFormDialog" class="center-dialog" aria-labelledby="halaqaFormTitle">
+      <div class="dialog-header">
+        <h1 id="halaqaFormTitle" class="dialog-title">إضافة / تعديل حلقة</h1>
+        <button id="halaqaFormCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div class="form-field">
+          <label for="hFormName" class="form-label">اسم الحلقة</label>
+          <input id="hFormName" type="text" class="text-input" placeholder="مثال: حلقة بلال بن رباح" autocomplete="off" />
+        </div>
+        <div class="form-field">
+          <label for="hFormTeacher" class="form-label">اسم الأستاذ / الأساتذة</label>
+          <input id="hFormTeacher" type="text" class="text-input" autocomplete="off" />
+        </div>
+        <p id="hFormError" class="inline-error" role="alert"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="hFormCancelBtn" type="button" class="btn-cancel">إلغاء</button>
+        <button id="hFormSaveBtn" type="button" class="btn-primary-flex">حفظ الحلقة ✓</button>
+      </div>
+    </dialog>
+
+    <!-- Add/Edit Member Allowlist Dialog (Manager) -->
+    <dialog id="memberFormDialog" class="sheet-dialog" aria-labelledby="memberFormTitle">
+      <div class="sheet-drag-zone"><div class="sheet-handle"></div></div>
+      <div class="dialog-header">
+        <h1 id="memberFormTitle" class="dialog-title">إضافة / تعديل صلاحيات حساب</h1>
+        <button id="memberFormCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div class="form-field">
+          <label for="mFormEmail" class="form-label">إيميل جوجل</label>
+          <input id="mFormEmail" type="email" class="text-input" dir="ltr" placeholder="name@gmail.com" autocomplete="off" />
+        </div>
+        <div class="form-field">
+          <label for="mFormName" class="form-label">الاسم الظاهر</label>
+          <input id="mFormName" type="text" class="text-input" placeholder="مثال: أ. طارق نجم" autocomplete="off" />
+        </div>
+        <label class="check-row"><span>👑 صلاحية المدير (كل الحلقات والصلاحيات)</span><input type="checkbox" id="mFormIsMgr" /></label>
+        <label class="check-row"><span>🔄 وضع الإداري (التبديل والدروع والمخزون)</span><input type="checkbox" id="mFormIsAdm" /></label>
+        <div>
+          <p class="form-label" style="margin-bottom:6px">الحلقات المسموح بدخولها (أستاذ / مساعد):</p>
+          <div id="mFormHalaqasList" style="display:flex;flex-direction:column;gap:6px"></div>
+        </div>
+        <p id="mFormError" class="inline-error" role="alert"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="mFormDeleteBtn" type="button" class="btn-cancel hidden" style="color:#b91c1c">حذف</button>
+        <button id="mFormSaveBtn" type="button" class="btn-primary-flex">حفظ الصلاحيات ✓</button>
+      </div>
+    </dialog>
+
+    <!-- Inventory Adjust / Batch Dialog -->
+    <dialog id="invDialog" class="center-dialog" aria-labelledby="invDialogTitle">
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="invDialogTitle" class="dialog-title">تحديث المخزون</h1>
+          <p id="invDialogSub" class="dialog-subtitle"></p>
+        </div>
+        <button id="invDialogCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div class="form-field">
+          <label id="invAmountLabel" for="invAmountInput" class="form-label">العدد</label>
+          <input id="invAmountInput" type="number" inputmode="numeric" class="text-input tabular" />
+        </div>
+        <p id="invDialogError" class="inline-error" role="alert"></p>
+      </div>
+      <div class="dialog-footer">
+        <button id="invDialogCancelBtn" type="button" class="btn-cancel">إلغاء</button>
+        <button id="invDialogSaveBtn" type="button" class="btn-primary-flex">حفظ ✓</button>
+      </div>
+    </dialog>
+
+    <!-- Toast -->
+    <div id="toastEl" class="toast hidden" role="status" aria-live="polite">
+      <span id="toastText"></span>
+      <button id="toastCloseBtn" type="button" class="toast-close" aria-label="إغلاق">✕</button>
+    </div>
+  </div>
+
+  <script type="module" src="./app.bundle.js"></script>
+</body>
+</html>
