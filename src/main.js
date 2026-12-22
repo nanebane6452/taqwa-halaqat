@@ -2,6 +2,8 @@ import {
   auth,
   db,
   signInWithGoogle,
+  signInWithGoogleRedirect,
+  checkRedirectResult,
   signOut,
   onAuthStateChanged,
   doc,
@@ -143,11 +145,15 @@ const $ = (id) => document.getElementById(id);
 
 const els = {
   loadingScreen: $('loadingScreen'),
+  loadingSubText: $('loadingSubText'),
   authScreen: $('authScreen'),
   unauthScreen: $('unauthScreen'),
   mainShell: $('mainShell'),
   googleSignInBtn: $('googleSignInBtn'),
+  googleRedirectBtn: $('googleRedirectBtn'),
+  authSwitchBtn: $('authSwitchBtn'),
   authErrorText: $('authErrorText'),
+  openInChromeLink: $('openInChromeLink'),
   openInBrowserLink: $('openInBrowserLink'),
   unauthEmailPill: $('unauthEmailPill'),
   unauthSwitchBtn: $('unauthSwitchBtn'),
@@ -359,49 +365,136 @@ function showGate(which) {
   els.mainShell.classList.toggle('hidden', which !== 'app');
 }
 
-// First-run seeding for BOOTSTRAP_MANAGER_EMAIL only
+// First-run seeding for BOOTSTRAP_MANAGER_EMAIL only (idempotent, small VPN-friendly batches, meta/config last)
 async function seedInitialDataIfNeeded(user) {
-  const metaRef = doc(db, 'meta', 'config');
-  const metaSnap = await getDoc(metaRef);
+  const SEED_CREATED_AT = '2026-11-21T00:00:00.000Z';
+  const tagErr = (err, stage) => {
+    if (err && typeof err === 'object') err._stage = stage;
+    return err;
+  };
+
+  let metaSnap;
+  try {
+    metaSnap = await getDoc(doc(db, 'meta', 'config'));
+  } catch (err) {
+    throw tagErr(err, 'get-meta');
+  }
   if (metaSnap.exists()) return metaSnap.data();
 
+  if (els.loadingSubText) els.loadingSubText.textContent = 'جارٍ تهيئة الحلقات والطلاب لأول مرة...';
   const nowIso = new Date().toISOString();
   const termId = DEFAULT_TERM_ID;
 
-  const ops = [];
-  ops.push({ ref: doc(db, 'terms', termId), data: { id: termId, name: DEFAULT_TERM_NAME, active: true, createdAt: nowIso } });
-  ops.push({ ref: doc(db, 'meta', 'config'), data: { mosqueName: MOSQUE_NAME, activeTermId: termId, activeTermName: DEFAULT_TERM_NAME, seededAt: nowIso, updatedAt: nowIso } });
-  ops.push({ ref: doc(db, 'members', BOOTSTRAP_MANAGER_EMAIL), data: { email: BOOTSTRAP_MANAGER_EMAIL, displayName: user.displayName || 'مدير الحلقات', isManager: true, isAdmin: true, halaqaIds: [`${termId}__abdullah-ibn-abbas`], updatedAt: nowIso } });
-  ops.push({ ref: doc(db, 'warehouse', termId), data: { termId, ...SEED_WAREHOUSE, updatedAt: nowIso, updatedBy: emailToKey(user.email) } });
-
-  SEED_HALAQAS.forEach(h => {
-    const docId = `${termId}__${h.id}`;
-    ops.push({ ref: doc(db, 'halaqas', docId), data: { id: docId, slug: h.id, termId, name: h.name, teacherName: h.teacherName, sortMode: 'alpha', studentOrder: [], createdAt: nowIso } });
-  });
-
-  SEED_STUDENTS.forEach(s => {
-    const docId = `${termId}__${s.id}`;
-    ops.push({ ref: doc(db, 'students', docId), data: { id: docId, termId, halaqaId: `${termId}__${s.halaqaId}`, name: s.name, baseShieldIndex: s.baseShieldIndex, baseline: s.baseline, checkpoint: null, archived: false, updatedAt: nowIso } });
-  });
-
-  SEED_SESSIONS.forEach(sess => {
-    const hDocId = `${termId}__${sess.halaqaId}`;
-    const docId = `${termId}__${sess.halaqaId}__${sess.weekIso}`;
-    const mappedRecs = {};
-    Object.entries(sess.records).forEach(([sid, rec]) => {
-      mappedRecs[`${termId}__${sid}`] = rec;
-    });
-    ops.push({ ref: doc(db, 'sessions', docId), data: { termId, halaqaId: hDocId, weekIso: sess.weekIso, status: sess.status, submittedAt: sess.submittedAt, updatedAt: sess.updatedAt, updatedBy: sess.updatedBy, records: mappedRecs } });
-  });
-
-  // Chunk into <= 350 writes per batch
-  for (let i = 0; i < ops.length; i += 350) {
-    const batch = writeBatch(db);
-    ops.slice(i, i + 350).forEach(op => batch.set(op.ref, op.data));
-    await batch.commit();
+  // Step 1: term document
+  try {
+    const tRef = doc(db, 'terms', termId);
+    const tSnap = await getDoc(tRef);
+    if (!tSnap.exists()) {
+      await setDoc(tRef, { id: termId, name: DEFAULT_TERM_NAME, active: true, createdAt: SEED_CREATED_AT });
+    }
+  } catch (err) {
+    throw tagErr(err, 'seed-term');
   }
 
-  return { mosqueName: MOSQUE_NAME, activeTermId: termId, activeTermName: DEFAULT_TERM_NAME };
+  // Step 2: bootstrap member, warehouse (if absent), and 8 halaqas
+  try {
+    const coreBatch = writeBatch(db);
+    coreBatch.set(doc(db, 'members', BOOTSTRAP_MANAGER_EMAIL), {
+      email: BOOTSTRAP_MANAGER_EMAIL,
+      displayName: user.displayName || 'مدير الحلقات',
+      isManager: true,
+      isAdmin: true,
+      halaqaIds: [`${termId}__abdullah-ibn-abbas`],
+      updatedAt: nowIso
+    });
+    const wRef = doc(db, 'warehouse', termId);
+    const wSnap = await getDoc(wRef);
+    if (!wSnap.exists()) {
+      coreBatch.set(wRef, { termId, ...SEED_WAREHOUSE, updatedAt: nowIso, updatedBy: emailToKey(user.email) });
+    }
+    SEED_HALAQAS.forEach(h => {
+      const docId = `${termId}__${h.id}`;
+      coreBatch.set(doc(db, 'halaqas', docId), {
+        id: docId,
+        slug: h.id,
+        termId,
+        name: h.name,
+        teacherName: h.teacherName,
+        sortMode: 'alpha',
+        studentOrder: [],
+        createdAt: SEED_CREATED_AT
+      });
+    });
+    await coreBatch.commit();
+  } catch (err) {
+    throw tagErr(err, 'seed-core');
+  }
+
+  // Step 3: 120 students in small batches of 40
+  try {
+    for (let i = 0; i < SEED_STUDENTS.length; i += 40) {
+      const sBatch = writeBatch(db);
+      SEED_STUDENTS.slice(i, i + 40).forEach(s => {
+        const docId = `${termId}__${s.id}`;
+        sBatch.set(doc(db, 'students', docId), {
+          id: docId,
+          termId,
+          halaqaId: `${termId}__${s.halaqaId}`,
+          name: s.name,
+          baseShieldIndex: s.baseShieldIndex,
+          baseline: s.baseline,
+          checkpoint: null,
+          archived: false,
+          updatedAt: nowIso
+        });
+      });
+      await sBatch.commit();
+    }
+  } catch (err) {
+    throw tagErr(err, 'seed-students');
+  }
+
+  // Step 4: 20 demo sessions in 1 small batch
+  try {
+    const sessBatch = writeBatch(db);
+    SEED_SESSIONS.forEach(sess => {
+      const hDocId = `${termId}__${sess.halaqaId}`;
+      const docId = `${termId}__${sess.halaqaId}__${sess.weekIso}`;
+      const mappedRecs = {};
+      Object.entries(sess.records).forEach(([sid, rec]) => {
+        mappedRecs[`${termId}__${sid}`] = rec;
+      });
+      sessBatch.set(doc(db, 'sessions', docId), {
+        termId,
+        halaqaId: hDocId,
+        weekIso: sess.weekIso,
+        status: sess.status,
+        submittedAt: sess.submittedAt,
+        updatedAt: sess.updatedAt,
+        updatedBy: sess.updatedBy,
+        records: mappedRecs
+      });
+    });
+    await sessBatch.commit();
+  } catch (err) {
+    throw tagErr(err, 'seed-sessions');
+  }
+
+  // Step 5: write meta/config LAST so partial retries stay idempotent
+  const metaData = {
+    mosqueName: MOSQUE_NAME,
+    activeTermId: termId,
+    activeTermName: DEFAULT_TERM_NAME,
+    seededAt: nowIso,
+    updatedAt: nowIso
+  };
+  try {
+    await setDoc(doc(db, 'meta', 'config'), metaData);
+  } catch (err) {
+    throw tagErr(err, 'seed-meta');
+  }
+
+  return metaData;
 }
 
 function attachTermListeners() {
@@ -520,23 +613,50 @@ function attachTermListeners() {
   }
 }
 
-// Auth Lifecycle
-onAuthStateChanged(auth, async (user) => {
-  detachListeners();
-  if (!user) {
-    state.user = null;
-    state.member = null;
-    state.emailKey = '';
-    if (window.self !== window.top) {
-      els.openInBrowserLink.href = window.location.href;
-      els.openInBrowserLink.classList.remove('hidden');
-    }
-    showGate('auth');
-    return;
-  }
+// Auth Lifecycle & Mobile Diagnostics
+const isAndroid = /Android/i.test(navigator.userAgent);
+const isSamsungOrWebView = /SamsungBrowser|; wv\)|FBAN|FBAV|Instagram|Line\//i.test(navigator.userAgent);
+if (isAndroid && isSamsungOrWebView && els.openInChromeLink) {
+  els.openInChromeLink.href = `intent://${window.location.host}${window.location.pathname}${window.location.search}#Intent;scheme=https;package=com.android.chrome;end`;
+  els.openInChromeLink.classList.remove('hidden');
+}
 
+let bootstrapRunning = false;
+let authResetUi = () => {
+  els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
+  els.googleSignInBtn.disabled = false;
+  els.googleRedirectBtn.textContent = 'دخول مباشر (بديل لجوالات سامسونج وآيفون)';
+  els.googleRedirectBtn.disabled = false;
+  els.authSwitchBtn.classList.add('hidden');
+};
+
+function showAuthError(msg, showChromeHint = false) {
+  els.authErrorText.textContent = msg;
+  els.authErrorText.classList.remove('hidden');
+  if (showChromeHint && isAndroid && els.openInChromeLink) {
+    els.openInChromeLink.href = `intent://${window.location.host}${window.location.pathname}${window.location.search}#Intent;scheme=https;package=com.android.chrome;end`;
+    els.openInChromeLink.classList.remove('hidden');
+  }
+}
+
+function formatAuthErrMsg(err) {
+  const code = err?.code || 'error';
+  if (code === 'auth/popup-blocked') return `المتصفح منع نافذة تسجيل الدخول (${code}). اضغط «دخول مباشر» أو افتح في Google Chrome.`;
+  if (code === 'auth/popup-closed-by-user') return `أُغلقت نافذة تسجيل الدخول قبل إتمامها (${code}). اضغط «دخول مباشر» إن استمرت المشكلة.`;
+  if (code === 'auth/unauthorized-domain') return `النطاق غير مصرح به في Firebase (${code}).`;
+  if (code === 'auth/network-request-failed') return `انقطع الاتصال بالشبكة أثناء تسجيل الدخول (${code}). تحقق من الإنترنت أو الـ VPN.`;
+  if (code === 'auth/missing-initial-state') return `المتصفح حجب بيانات الجلسة (${code}). افتح الرابط في Google Chrome أو جرّب إيقاف منع التتبع.`;
+  return `تعذر إتمام تسجيل الدخول (${code}). جرّب زر «دخول مباشر» أو فتح التطبيق في Google Chrome.`;
+}
+
+async function handleSignedInUser(user) {
+  if (!user || bootstrapRunning) return;
+  bootstrapRunning = true;
+  detachListeners();
   state.user = user;
   state.emailKey = emailToKey(user.email);
+  if (els.loadingSubText) els.loadingSubText.textContent = 'جارٍ تحميل بيانات المسجد...';
+  els.authErrorText.classList.add('hidden');
   showGate('loading');
 
   try {
@@ -546,7 +666,13 @@ onAuthStateChanged(auth, async (user) => {
       state.termId = meta.activeTermId || DEFAULT_TERM_ID;
     }
 
-    const memSnap = await getDoc(doc(db, 'members', state.emailKey));
+    let memSnap;
+    try {
+      memSnap = await getDoc(doc(db, 'members', state.emailKey));
+    } catch (err) {
+      if (err && typeof err === 'object') err._stage = 'get-member';
+      throw err;
+    }
     if (!memSnap.exists()) {
       els.unauthEmailPill.textContent = user.email || state.emailKey;
       showGate('unauth');
@@ -555,7 +681,13 @@ onAuthStateChanged(auth, async (user) => {
 
     state.member = memSnap.data();
     if (!state.meta) {
-      const mSnap = await getDoc(doc(db, 'meta', 'config'));
+      let mSnap;
+      try {
+        mSnap = await getDoc(doc(db, 'meta', 'config'));
+      } catch (err) {
+        if (err && typeof err === 'object') err._stage = 'get-meta-2';
+        throw err;
+      }
       state.meta = mSnap.exists() ? mSnap.data() : { mosqueName: MOSQUE_NAME, activeTermId: DEFAULT_TERM_ID, activeTermName: DEFAULT_TERM_NAME };
       state.termId = state.meta.activeTermId || DEFAULT_TERM_ID;
     }
@@ -575,40 +707,120 @@ onAuthStateChanged(auth, async (user) => {
 
     els.hubAccountEmail.textContent = user.email || '';
     els.mgrAccountEmail.textContent = user.email || '';
+    authResetUi();
     showGate('app');
     attachTermListeners();
   } catch (err) {
-    handleFirestoreError(err, OperationType.GET, 'bootstrap');
-    els.authErrorText.textContent = 'تعذر الاتصال ببيانات المسجد. تحقق من الإنترنت وحاول مجدداً.';
-    els.authErrorText.classList.remove('hidden');
+    handleFirestoreError(err, OperationType.GET, err?._stage || 'bootstrap');
+    const stage = err?._stage || 'bootstrap';
+    const code = err?.code || 'unknown';
+    const msg = String(err?.message || '').slice(0, 140);
+    showAuthError(`تعذر الاتصال ببيانات المسجد. [${stage} | ${code}] ${msg}`, true);
+    els.googleSignInBtn.textContent = `إعادة المحاولة (${user.email || ''})`;
+    els.googleSignInBtn.disabled = false;
+    els.googleRedirectBtn.disabled = false;
+    els.authSwitchBtn.classList.remove('hidden');
     showGate('auth');
+  } finally {
+    bootstrapRunning = false;
   }
+}
+
+// Check any returning redirect login immediately on boot
+checkRedirectResult()
+  .then((cred) => {
+    if (cred?.user) handleSignedInUser(cred.user);
+  })
+  .catch((err) => {
+    showAuthError(formatAuthErrMsg(err), true);
+  });
+
+onAuthStateChanged(auth, async (user) => {
+  if (!user) {
+    detachListeners();
+    state.user = null;
+    state.member = null;
+    state.emailKey = '';
+    authResetUi();
+    if (window.self !== window.top) {
+      els.openInBrowserLink.href = window.location.href;
+      els.openInBrowserLink.classList.remove('hidden');
+    }
+    showGate('auth');
+    return;
+  }
+  await handleSignedInUser(user);
 });
 
 // Sign-in / Sign-out events
 els.googleSignInBtn.addEventListener('click', async () => {
   els.authErrorText.classList.add('hidden');
+  if (auth.currentUser) {
+    await handleSignedInUser(auth.currentUser);
+    return;
+  }
   els.googleSignInBtn.disabled = true;
+  els.googleRedirectBtn.disabled = true;
+  els.googleSignInBtn.textContent = 'جارٍ فتح حساب جوجل...';
+
+  let settled = false;
+  let watchdogTimer = null;
+  const onVisChange = () => {
+    if (document.visibilityState === 'visible' && !settled) {
+      clearTimeout(watchdogTimer);
+      watchdogTimer = setTimeout(() => {
+        if (!settled && !auth.currentUser) {
+          els.googleSignInBtn.disabled = false;
+          els.googleRedirectBtn.disabled = false;
+          els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
+          showAuthError('لم يستجب المتصفح للنافذة المنبثقة. اضغط «دخول مباشر» أو افتح التطبيق في Google Chrome.', true);
+        }
+      }, 3500);
+    }
+  };
+  document.addEventListener('visibilitychange', onVisChange);
+
   try {
-    await signInWithGoogle();
+    const user = await signInWithGoogle();
+    settled = true;
+    if (user) await handleSignedInUser(user);
   } catch (err) {
-    const code = err?.code || '';
-    els.authErrorText.textContent =
-      code === 'auth/popup-blocked'
-        ? 'المتصفح منع نافذة تسجيل الدخول. افتح الرابط في المتصفح الخارجي وحاول مرة أخرى.'
-        : 'تعذر إتمام تسجيل الدخول. جرّب فتح الصفحة في المتصفح الخارجي.';
-    els.authErrorText.classList.remove('hidden');
+    settled = true;
+    showAuthError(formatAuthErrMsg(err), true);
     els.openInBrowserLink.href = window.location.href;
     els.openInBrowserLink.classList.remove('hidden');
   } finally {
-    els.googleSignInBtn.disabled = false;
+    settled = true;
+    clearTimeout(watchdogTimer);
+    document.removeEventListener('visibilitychange', onVisChange);
+    if (!auth.currentUser) {
+      els.googleSignInBtn.disabled = false;
+      els.googleRedirectBtn.disabled = false;
+      els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
+    }
+  }
+});
+
+els.googleRedirectBtn.addEventListener('click', async () => {
+  els.authErrorText.classList.add('hidden');
+  els.googleSignInBtn.disabled = true;
+  els.googleRedirectBtn.disabled = true;
+  els.googleRedirectBtn.textContent = 'جارٍ التحويل لحساب جوجل...';
+  try {
+    await signInWithGoogleRedirect();
+  } catch (err) {
+    showAuthError(formatAuthErrMsg(err), true);
+    authResetUi();
   }
 });
 
 const doSignOut = async () => {
   detachListeners();
+  els.authErrorText.classList.add('hidden');
   await signOut(auth);
+  authResetUi();
 };
+els.authSwitchBtn.addEventListener('click', doSignOut);
 els.unauthSwitchBtn.addEventListener('click', doSignOut);
 els.hubSignOutBtn.addEventListener('click', doSignOut);
 els.mgrSignOutBtn.addEventListener('click', doSignOut);

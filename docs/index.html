@@ -20,7 +20,7 @@
       <div class="gate-card">
         <img src="./icon.svg" alt="" class="gate-icon" />
         <h1 class="gate-title">جامع التقوى</h1>
-        <p class="gate-sub">جارٍ تجهيز منظومة الحلقات...</p>
+        <p id="loadingSubText" class="gate-sub">جارٍ تجهيز منظومة الحلقات...</p>
       </div>
     </div>
 
@@ -31,7 +31,10 @@
         <h1 class="gate-title">جامع التقوى — منظومة الحلقات</h1>
         <p class="gate-sub">سجّل دخولك مرة واحدة بحساب جوجل المعتمد. بعد الدخول يعمل التطبيق حتى مع ضعف أو انقطاع الإنترنت داخل المسجد.</p>
         <button id="googleSignInBtn" type="button" class="btn-google-signin">تسجيل الدخول بحساب جوجل</button>
+        <button id="googleRedirectBtn" type="button" class="btn-outline-full">دخول مباشر (بديل لجوالات سامسونج وآيفون)</button>
+        <button id="authSwitchBtn" type="button" class="btn-outline-full hidden">تبديل حساب جوجل</button>
         <p id="authErrorText" class="gate-error hidden" role="alert"></p>
+        <a id="openInChromeLink" class="gate-link-btn hidden" rel="noopener noreferrer">فتح التطبيق في Google Chrome</a>
         <a id="openInBrowserLink" class="gate-link-btn hidden" target="_blank" rel="noopener noreferrer">فتح في المتصفح لتسجيل الدخول</a>
       </div>
     </div>

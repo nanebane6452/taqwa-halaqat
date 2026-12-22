@@ -1,4 +1,4 @@
-const CACHE_NAME = 'taqwa-halaqat-v1';
+const CACHE_NAME = 'taqwa-halaqat-v2';
 const APP_SHELL = ['./', './index.html', './styles.css', './app.bundle.js', './manifest.webmanifest', './icon.svg'];
 
 self.addEventListener('install', (event) => {

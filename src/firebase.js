@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signOut,
   onAuthStateChanged
 } from 'firebase/auth';
@@ -33,10 +35,15 @@ try {
   db = initializeFirestore(app, {
     localCache: persistentLocalCache({
       tabManager: persistentMultipleTabManager()
-    })
+    }),
+    experimentalForceLongPolling: true
   });
 } catch (err) {
-  db = getFirestore(app);
+  try {
+    db = initializeFirestore(app, { experimentalForceLongPolling: true });
+  } catch (err2) {
+    db = getFirestore(app);
+  }
 }
 
 const auth = getAuth(app);
@@ -72,17 +79,46 @@ export function handleFirestoreError(error, operationType, path) {
   return errInfo;
 }
 
-export async function signInWithGoogle() {
+function makeGoogleProvider() {
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: 'select_account' });
+  return provider;
+}
+
+function normalizeLocalhost() {
   const standaloneUrl = new URL(window.location.href);
   if (standaloneUrl.hostname === '127.0.0.1') {
     standaloneUrl.hostname = 'localhost';
     window.location.replace(standaloneUrl.toString());
-    return null;
+    return true;
   }
-  const provider = new GoogleAuthProvider();
-  provider.setCustomParameters({ prompt: 'select_account' });
-  const cred = await signInWithPopup(auth, provider);
-  return cred.user;
+  return false;
+}
+
+export async function signInWithGoogleRedirect() {
+  if (normalizeLocalhost()) return null;
+  await signInWithRedirect(auth, makeGoogleProvider());
+  return null;
+}
+
+export async function checkRedirectResult() {
+  return await getRedirectResult(auth);
+}
+
+export async function signInWithGoogle() {
+  if (normalizeLocalhost()) return null;
+  const provider = makeGoogleProvider();
+  try {
+    const cred = await signInWithPopup(auth, provider);
+    return cred.user;
+  } catch (err) {
+    const code = err?.code || '';
+    if (code === 'auth/popup-blocked' || code === 'auth/operation-not-supported-in-this-environment') {
+      await signInWithRedirect(auth, provider);
+      return null;
+    }
+    throw err;
+  }
 }
 
 export {
