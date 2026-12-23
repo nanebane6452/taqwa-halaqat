@@ -11,28 +11,28 @@ export const SHIELD_DEFS = [
   { idx: 2, name: 'رجال الشام', req: { prayer: 3, quran: 2, knowledge: 2, excellence: 2, horsemanship: 3 }, goldReq: 0, cost: 12, color: '#065F46' },
   { idx: 3, name: 'شباب الكهف', req: { prayer: 6, quran: 4, knowledge: 4, excellence: 4, horsemanship: 4 }, goldReq: 0, cost: 22, color: '#1D4ED8' },
   { idx: 4, name: 'فرسان اليرموك', req: { prayer: 8, quran: 5, knowledge: 5, excellence: 5, horsemanship: 5 }, goldReq: 0, cost: 28, color: '#6D28D9' },
-  { idx: 5, name: 'قادة الفتح', req: { prayer: 8, quran: 5, knowledge: 5, excellence: 5, horsemanship: 5 }, goldReq: 0, cost: 28, color: '#8B1E24' },
-  { idx: 6, name: 'درع تاج الوقار', req: { prayer: 8, quran: 5, knowledge: 5, excellence: 6, horsemanship: 5 }, goldReq: 1, cost: 30, color: '#B45309' }
+  { idx: 5, name: 'قادة الفتح', req: { prayer: 8, quran: 5, knowledge: 5, excellence: 5, horsemanship: 5 }, goldReq: 0, cost: 28, color: '#9F1239' },
+  { idx: 6, name: 'درع تاج الوقار', req: { prayer: 8, quran: 5, knowledge: 5, excellence: 6, horsemanship: 5 }, goldReq: 1, cost: 30, color: '#CA8A04' }
 ];
 
 export const CORE_CARDS = [
-  { key: 'prayer', label: 'الصلاة', icon: '🕌', cap: 3, accent: 'var(--c-prayer)', hex: '#8B1E24' },
+  { key: 'prayer', label: 'الصلاة', icon: '🕌', cap: 3, accent: 'var(--c-prayer)', hex: '#9F1239' },
   { key: 'quran', label: 'القرآن', icon: '📖', cap: 2, accent: 'var(--c-quran)', hex: '#065F46' },
-  { key: 'knowledge', label: 'المعرفة', icon: '💡', cap: 2, accent: 'var(--c-knowledge)', hex: '#D97706' },
+  { key: 'knowledge', label: 'المعرفة', icon: '💡', cap: 2, accent: 'var(--c-knowledge)', hex: '#EA580C' },
   { key: 'excellence', label: 'التفوق', icon: '🏅', cap: 2, accent: 'var(--c-excellence)', hex: '#1D4ED8' },
   { key: 'horsemanship', label: 'الفروسية', icon: '⚔️', cap: 2, accent: 'var(--c-horsemanship)', hex: '#6D28D9' }
 ];
 
 export const ALL_POOL_CARDS = [
   ...CORE_CARDS,
-  { key: 'gold', label: 'الذهبي', icon: '🌟', accent: 'var(--c-gold)', hex: '#B45309' },
+  { key: 'gold', label: 'الذهبي', icon: '🌟', accent: 'var(--c-gold)', hex: '#CA8A04' },
   { key: 'red', label: 'الأحمر (تنبيه)', icon: '🟥', accent: 'var(--c-red)', hex: '#DC2626' }
 ];
 
 export const INVENTORY_CARDS = [
   ...CORE_CARDS,
-  { key: 'gold', label: 'الذهبي', icon: '🌟', hex: '#B45309' },
-  { key: 'dalil', label: 'دليل الخير', icon: '🤝', hex: '#0f766e' },
+  { key: 'gold', label: 'الذهبي', icon: '🌟', hex: '#CA8A04' },
+  { key: 'dalil', label: 'دليل الخير', icon: '🤝', hex: '#0F766E' },
   { key: 'red', label: 'الأحمر', icon: '🟥', hex: '#DC2626' }
 ];
 
@@ -418,6 +418,14 @@ export function computeWarehouseStock(warehouseDoc, sessionsArr, ledgerArr) {
       cards.gold -= Number(rec.gold) || 0;
       cards.dalil -= Number(rec.dalil) || 0;
       cards.red -= Number(rec.red) || 0;
+      if (Array.isArray(rec.swaps)) {
+        rec.swaps.forEach(sw => {
+          const fromKey = CARD_LABEL_TO_KEY[sw.from];
+          const toKey = CARD_LABEL_TO_KEY[sw.to];
+          if (fromKey && Object.prototype.hasOwnProperty.call(cards, fromKey)) cards[fromKey] += Number(sw.give) || 0;
+          if (toKey && Object.prototype.hasOwnProperty.call(cards, toKey)) cards[toKey] -= Number(sw.take) || 0;
+        });
+      }
     });
   });
 
@@ -685,3 +693,57 @@ export function buildMonthlyParentsMessage(halaqaName, ym, hist, showCounts, for
 export function buildAdminReminderMessage(label, reasonText) {
   return `السلام عليكم ورحمة الله وبركاته،\nتذكير لطيف: ${label} (${reasonText}).\nيرجى التحديث في تطبيق جامع التقوى عند توفر الوقت، جزاكم الله خيراً.`;
 }
+
+export function formatRelativeTimeAr(isoStr) {
+  if (!isoStr) return '';
+  const ts = Date.parse(isoStr);
+  if (!Number.isFinite(ts)) return '';
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return 'الآن';
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return diffMin === 1 ? 'منذ دقيقة' : `منذ ${diffMin} د`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return diffHr === 1 ? 'منذ ساعة' : `منذ ${diffHr} س`;
+  const diffDay = Math.floor(diffHr / 24);
+  if (diffDay < 7) return diffDay === 1 ? 'أمس' : `منذ ${diffDay} أيام`;
+  return shortDM(String(isoStr).slice(0, 10));
+}
+
+export function formatLedgerDetails(entry) {
+  if (!entry) return '';
+  if (entry.type === 'shield_redeem') {
+    return `تسليم درع «${entry.shieldName || ''}»`;
+  }
+  const giveParts = [];
+  const takeParts = [];
+  if (entry.deducted && typeof entry.deducted === 'object') {
+    INV_KEYS.forEach(k => {
+      const v = Number(entry.deducted[k]) || 0;
+      if (v > 0) giveParts.push(`${v} ${KEY_TO_LABEL[k]}`);
+    });
+  }
+  if (entry.added && typeof entry.added === 'object') {
+    INV_KEYS.forEach(k => {
+      const v = Number(entry.added[k]) || 0;
+      if (v > 0) takeParts.push(`${v} ${KEY_TO_LABEL[k]}`);
+    });
+  }
+  if (giveParts.length > 0 && takeParts.length > 0) {
+    return `تبديل ${giveParts.join(' + ')} ⟵ ${takeParts.join(' + ')}`;
+  }
+  return 'تبديل كروت';
+}
+
+export function buildBulkOverdueReminderMessage(items) {
+  const lines = [
+    'السلام عليكم ورحمة الله وبركاته،',
+    'تذكير لطيف لتحديث الرصد والعمليات في تطبيق جامع التقوى:',
+    ''
+  ];
+  (items || []).forEach(it => {
+    lines.push(`• ${it.label} — ${it.reason}`);
+  });
+  lines.push('', 'جزاكم الله خيراً على جهودكم ومتابعتكم.');
+  return lines.join('\n');
+}
+

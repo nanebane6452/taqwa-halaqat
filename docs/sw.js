@@ -1,5 +1,18 @@
-const CACHE_NAME = 'taqwa-halaqat-v5';
-const APP_SHELL = ['./', './index.html', './styles.css', './app.bundle.js', './manifest.webmanifest', './icon.svg', './icon-192.png', './icon-512.png'];
+const CACHE_NAME = 'taqwa-halaqat-v6';
+const APP_SHELL = [
+  './',
+  './index.html',
+  './styles.css',
+  './app.bundle.js',
+  './manifest.webmanifest',
+  './icon.svg',
+  './icon-192.png',
+  './icon-512.png',
+  './fonts/ibm-plex-sans-arabic-arabic-500-normal.woff2',
+  './fonts/ibm-plex-sans-arabic-arabic-700-normal.woff2',
+  './fonts/ibm-plex-sans-arabic-latin-500-normal.woff2',
+  './fonts/ibm-plex-sans-arabic-latin-700-normal.woff2'
+];
 
 self.addEventListener('install', (event) => {
   event.waitUntil(

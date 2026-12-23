@@ -56,9 +56,11 @@ import {
   computeHalaqaHistory,
   buildWeeklyParentsMessage,
   buildMonthlyParentsMessage,
-  buildAdminReminderMessage
+  buildAdminReminderMessage,
+  formatRelativeTimeAr,
+  formatLedgerDetails,
+  buildBulkOverdueReminderMessage
 } from './engine.js';
-import { SEED_HALAQAS, SEED_STUDENTS, SEED_SESSIONS, SEED_WAREHOUSE } from './seedData.js';
 
 // Register offline Service Worker cleanly using relative path
 if ('serviceWorker' in navigator) {
@@ -111,9 +113,14 @@ const state = {
 
 const ui = {
   mode: 'teacher',          // 'teacher' | 'halaqa' | 'admin' | 'manager'
+  returnMode: null,         // 'manager' when manager inspects a halaqa
   halaqaSection: 'hub',     // 'hub' | 'stats' | 'roster' | 'shields' | 'weeks'
   adminTab: 'eligible',     // 'eligible' | 'swap' | 'inv'
+  adminEligFilterHalaqa: 'all',
+  adminEligFilterShield: 'all',
   mgrTab: 'overview',       // 'overview' | 'inv' | 'access' | 'data'
+  mgrSelectedMonth: dateCtx.currentMonthKey,
+  mgrMemberSearch: '',
   activeHalaqaId: '',       // doc ID (${termId}__${slug})
   activeDate: dateCtx.latestValidSaturdayISO,
   searchOpen: false,
@@ -232,27 +239,38 @@ const els = {
   adminTabEligibleBtn: $('adminTabEligibleBtn'),
   adminTabSwapBtn: $('adminTabSwapBtn'),
   adminTabInvBtn: $('adminTabInvBtn'),
+  adminEligNavBadge: $('adminEligNavBadge'),
+  adminInvNavBadge: $('adminInvNavBadge'),
   adminEligiblePanel: $('adminEligiblePanel'),
   adminPrepSummary: $('adminPrepSummary'),
   adminPrepChips: $('adminPrepChips'),
+  adminEligHalaqaFilter: $('adminEligHalaqaFilter'),
   adminEligibleList: $('adminEligibleList'),
   adminRecentLedger: $('adminRecentLedger'),
   adminSwapPanel: $('adminSwapPanel'),
+  adminSearchCard: $('adminSearchCard'),
   adminAddStudentBtn: $('adminAddStudentBtn'),
   adminSearchInput: $('adminSearchInput'),
+  adminSearchClearBtn: $('adminSearchClearBtn'),
   adminSearchResults: $('adminSearchResults'),
+  adminPickAnotherBar: $('adminPickAnotherBar'),
+  adminPickAnotherBtn: $('adminPickAnotherBtn'),
   adminSelectedStudentCard: $('adminSelectedStudentCard'),
   adminInvPanel: $('adminInvPanel'),
   adminInvContainer: $('adminInvContainer'),
   managerModeView: $('managerModeView'),
   mgrTabOverviewBtn: $('mgrTabOverviewBtn'),
   mgrTabInvBtn: $('mgrTabInvBtn'),
+  mgrInvNavBadge: $('mgrInvNavBadge'),
   mgrTabAccessBtn: $('mgrTabAccessBtn'),
   mgrTabDataBtn: $('mgrTabDataBtn'),
   mgrOverviewPanel: $('mgrOverviewPanel'),
+  mgrKpiStrip: $('mgrKpiStrip'),
   mgrRadarCard: $('mgrRadarCard'),
+  mgrCopyAllRemindBtn: $('mgrCopyAllRemindBtn'),
   mgrRadarList: $('mgrRadarList'),
   mgrMonthAvgTitle: $('mgrMonthAvgTitle'),
+  mgrMonthSelect: $('mgrMonthSelect'),
   mgrHalaqasList: $('mgrHalaqasList'),
   mgrAccumList: $('mgrAccumList'),
   mgrInvPanel: $('mgrInvPanel'),
@@ -261,6 +279,7 @@ const els = {
   mgrAddHalaqaBtn: $('mgrAddHalaqaBtn'),
   mgrManageHalaqasList: $('mgrManageHalaqasList'),
   mgrAddMemberBtn: $('mgrAddMemberBtn'),
+  mgrMemberSearch: $('mgrMemberSearch'),
   mgrMembersList: $('mgrMembersList'),
   mgrDataPanel: $('mgrDataPanel'),
   mgrExportCsvBtn: $('mgrExportCsvBtn'),
@@ -365,7 +384,7 @@ function showGate(which) {
   els.mainShell.classList.toggle('hidden', which !== 'app');
 }
 
-// First-run seeding for BOOTSTRAP_MANAGER_EMAIL only (idempotent, small VPN-friendly batches, meta/config last)
+// Minimal non-PII bootstrap for BOOTSTRAP_MANAGER_EMAIL only (idempotent; meta/config written last)
 async function seedInitialDataIfNeeded(user) {
   const SEED_CREATED_AT = '2026-11-21T00:00:00.000Z';
   const tagErr = (err, stage) => {
@@ -381,11 +400,10 @@ async function seedInitialDataIfNeeded(user) {
   }
   if (metaSnap.exists()) return metaSnap.data();
 
-  if (els.loadingSubText) els.loadingSubText.textContent = 'جارٍ تهيئة الحلقات والطلاب لأول مرة...';
+  if (els.loadingSubText) els.loadingSubText.textContent = 'جارٍ تهيئة منظومة الحلقات...';
   const nowIso = new Date().toISOString();
   const termId = DEFAULT_TERM_ID;
 
-  // Step 1: term document
   try {
     const tRef = doc(db, 'terms', termId);
     const tSnap = await getDoc(tRef);
@@ -396,7 +414,6 @@ async function seedInitialDataIfNeeded(user) {
     throw tagErr(err, 'seed-term');
   }
 
-  // Step 2: bootstrap member, warehouse (if absent), and 8 halaqas
   try {
     const coreBatch = writeBatch(db);
     coreBatch.set(doc(db, 'members', BOOTSTRAP_MANAGER_EMAIL), {
@@ -404,83 +421,30 @@ async function seedInitialDataIfNeeded(user) {
       displayName: user.displayName || 'مدير الحلقات',
       isManager: true,
       isAdmin: true,
-      halaqaIds: [`${termId}__abdullah-ibn-abbas`],
+      halaqaIds: [],
       updatedAt: nowIso
     });
     const wRef = doc(db, 'warehouse', termId);
     const wSnap = await getDoc(wRef);
     if (!wSnap.exists()) {
-      coreBatch.set(wRef, { termId, ...SEED_WAREHOUSE, updatedAt: nowIso, updatedBy: emailToKey(user.email) });
-    }
-    SEED_HALAQAS.forEach(h => {
-      const docId = `${termId}__${h.id}`;
-      coreBatch.set(doc(db, 'halaqas', docId), {
-        id: docId,
-        slug: h.id,
+      const zeroCards = { prayer: 0, quran: 0, knowledge: 0, excellence: 0, horsemanship: 0, gold: 0, dalil: 0, red: 0 };
+      const zeroShields = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 };
+      coreBatch.set(wRef, {
         termId,
-        name: h.name,
-        teacherName: h.teacherName,
-        sortMode: 'alpha',
-        studentOrder: [],
-        createdAt: SEED_CREATED_AT
+        initialCards: { ...zeroCards },
+        initialShields: { ...zeroShields },
+        cardAdjustments: { ...zeroCards },
+        shieldAdjustments: { ...zeroShields },
+        batches: [],
+        updatedAt: nowIso,
+        updatedBy: emailToKey(user.email)
       });
-    });
+    }
     await coreBatch.commit();
   } catch (err) {
     throw tagErr(err, 'seed-core');
   }
 
-  // Step 3: 120 students in small batches of 40
-  try {
-    for (let i = 0; i < SEED_STUDENTS.length; i += 40) {
-      const sBatch = writeBatch(db);
-      SEED_STUDENTS.slice(i, i + 40).forEach(s => {
-        const docId = `${termId}__${s.id}`;
-        sBatch.set(doc(db, 'students', docId), {
-          id: docId,
-          termId,
-          halaqaId: `${termId}__${s.halaqaId}`,
-          name: s.name,
-          baseShieldIndex: s.baseShieldIndex,
-          baseline: s.baseline,
-          checkpoint: null,
-          archived: false,
-          updatedAt: nowIso
-        });
-      });
-      await sBatch.commit();
-    }
-  } catch (err) {
-    throw tagErr(err, 'seed-students');
-  }
-
-  // Step 4: 20 demo sessions in 1 small batch
-  try {
-    const sessBatch = writeBatch(db);
-    SEED_SESSIONS.forEach(sess => {
-      const hDocId = `${termId}__${sess.halaqaId}`;
-      const docId = `${termId}__${sess.halaqaId}__${sess.weekIso}`;
-      const mappedRecs = {};
-      Object.entries(sess.records).forEach(([sid, rec]) => {
-        mappedRecs[`${termId}__${sid}`] = rec;
-      });
-      sessBatch.set(doc(db, 'sessions', docId), {
-        termId,
-        halaqaId: hDocId,
-        weekIso: sess.weekIso,
-        status: sess.status,
-        submittedAt: sess.submittedAt,
-        updatedAt: sess.updatedAt,
-        updatedBy: sess.updatedBy,
-        records: mappedRecs
-      });
-    });
-    await sessBatch.commit();
-  } catch (err) {
-    throw tagErr(err, 'seed-sessions');
-  }
-
-  // Step 5: write meta/config LAST so partial retries stay idempotent
   const metaData = {
     mosqueName: MOSQUE_NAME,
     activeTermId: termId,
@@ -841,9 +805,11 @@ els.hubSignOutBtn.addEventListener('click', doSignOut);
 els.mgrSignOutBtn.addEventListener('click', doSignOut);
 
 // ==================== MODE & HEADER CONTROLLER ====================
-function setMode(mode, halaqaSection = 'hub') {
+function setMode(mode, halaqaSection = 'hub', returnMode = undefined) {
   ui.mode = mode;
   if (mode === 'halaqa') ui.halaqaSection = halaqaSection;
+  if (returnMode !== undefined) ui.returnMode = returnMode;
+  else if (mode === 'admin' || mode === 'manager') ui.returnMode = null;
   renderActiveMode();
   window.scrollTo({ top: 0 });
 }
@@ -855,6 +821,7 @@ function renderActiveMode() {
   const isMgr = ui.mode === 'manager';
 
   const curH = getHalaqaById(ui.activeHalaqaId);
+  const fromMgr = ui.returnMode === 'manager';
   els.brandHeader.classList.toggle('is-sticky', !isTeacher);
   els.brandHeader.classList.toggle('is-admin', isAdmin);
   els.brandHeader.classList.toggle('is-manager', isMgr);
@@ -868,43 +835,51 @@ function renderActiveMode() {
 
   if (isTeacher) {
     els.headerTitleText.textContent = curH ? `حلقة ${curH.name}` : MOSQUE_NAME;
-    els.headerRightLabel.textContent = '⚙️ بيانات الحلقة';
+    els.headerRightLabel.textContent = fromMgr ? '→ لوحة المدير' : 'بيانات الحلقة';
     const eligCount = curH ? getStudentsForHalaqa(curH.id, false).filter(s => getStudentState(s).isEligibleForNextShield).length : 0;
     els.headerPendingDot.textContent = String(eligCount);
-    els.headerPendingDot.classList.toggle('hidden', eligCount === 0);
+    els.headerPendingDot.classList.toggle('hidden', fromMgr || eligCount === 0);
     renderTeacherScoring();
   } else if (isHalaqa) {
     const titles = {
-      hub: '⚙️ بيانات الحلقة',
-      stats: '📊 الإحصائيات والتشارتات',
-      roster: '👥 بيانات وأرصدة الطلاب',
-      shields: '🏆 الدروع والتسليم',
-      weeks: '📅 سجل الأسابيع السابقة'
+      hub: curH ? `بيانات ${curH.name}` : 'بيانات الحلقة',
+      stats: 'الإحصائيات والتشارتات',
+      roster: curH ? `طلاب ${curH.name}` : 'بيانات وأرصدة الطلاب',
+      shields: 'الدروع والتسليم',
+      weeks: 'سجل الأسابيع السابقة'
     };
     els.headerTitleText.textContent = titles[ui.halaqaSection] || titles.hub;
-    els.headerRightLabel.textContent = ui.halaqaSection === 'hub' ? '→ رجوع للرصد' : '→ بيانات الحلقة';
+    if (fromMgr && (ui.halaqaSection === 'hub' || ui.halaqaSection === 'roster')) {
+      els.headerRightLabel.textContent = '→ لوحة المدير';
+    } else {
+      els.headerRightLabel.textContent = ui.halaqaSection === 'hub' ? '→ رجوع للرصد' : '→ بيانات الحلقة';
+    }
     els.headerPendingDot.classList.add('hidden');
     renderHalaqaView();
   } else if (isAdmin) {
-    els.headerTitleText.textContent = '🔄 وضع الإداري — الطاولة';
-    els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : '🚪 خروج';
+    els.headerTitleText.textContent = 'وضع الإداري — الطاولة';
+    els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : 'خروج';
     els.headerPendingDot.classList.add('hidden');
     renderAdminView();
   } else if (isMgr) {
-    els.headerTitleText.textContent = '👑 لوحة المدير';
-    els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : '🚪 خروج';
+    els.headerTitleText.textContent = 'لوحة المدير';
+    els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : 'خروج';
     els.headerPendingDot.classList.add('hidden');
     renderManagerView();
   }
 }
 
 els.headerRightBtn.addEventListener('click', () => {
+  if (ui.returnMode === 'manager' && (ui.mode === 'teacher' || (ui.mode === 'halaqa' && (ui.halaqaSection === 'hub' || ui.halaqaSection === 'roster')))) {
+    setMode('manager', 'hub', null);
+    return;
+  }
   if (ui.mode === 'teacher') setMode('halaqa', 'hub');
   else if (ui.mode === 'halaqa') {
     if (ui.halaqaSection !== 'hub') setMode('halaqa', 'hub');
     else setMode('teacher');
   } else {
-    if ((state.member?.halaqaIds || []).length > 0 || ui.activeHalaqaId) setMode('teacher');
+    if ((state.member?.halaqaIds || []).length > 0 || ui.activeHalaqaId) setMode('teacher', 'hub', null);
     else doSignOut();
   }
 });
@@ -1733,13 +1708,15 @@ function renderRedeemDialog() {
   $('redeemDialogBody').innerHTML = `
     ${syncWarn}
     <p class="panel-meta">الكروت المطلوبة لدرع <strong>${escapeHtml(next.name)}</strong> (ستُخصم من الطالب وتعود لمخزون المسجد تلقائياً):</p>
-    <div class="req-boxes-5">
+    <div class="req-boxes-5 ${next.goldReq > 0 ? 'is-6' : ''}">
       ${CORE_CARDS.map(c => {
         const have = st.pool[c.key] || 0;
         const need = next.req[c.key] || 0;
         return `<div class="req-box ${have >= need ? 'is-met' : 'is-missing'}"><span>${c.icon}</span><span class="tabular">${have}/${need}</span></div>`;
       }).join('')}
+      ${next.goldReq > 0 ? `<div class="req-box ${st.pool.gold >= next.goldReq ? 'is-met' : 'is-missing'}"><span>🌟</span><span class="tabular">${st.pool.gold}/${next.goldReq}</span></div>` : ''}
     </div>
+    <p class="panel-meta tabular" style="text-align:center">رصيد الطالب من الذهبي حالياً: <strong>${st.pool.gold}</strong></p>
     <div class="extra-row">
       <div class="extra-row-info">
         <div class="extra-row-title">🌟 كرت ذهبي استُخدم للتعويض</div>
@@ -1811,8 +1788,25 @@ $('redeemConfirmBtn').addEventListener('click', async () => {
   }
 });
 
-// ==================== ADMIN TABLE MODE (🟣 وضع الإداري) ====================
+// ==================== ADMIN TABLE MODE (وضع الإداري) ====================
+function updateNavBadges() {
+  const active = state.students.filter(s => !s.archived);
+  const eligCount = active.filter(s => getStudentState(s).isEligibleForNextShield).length;
+  if (els.adminEligNavBadge) {
+    els.adminEligNavBadge.textContent = String(eligCount);
+    els.adminEligNavBadge.classList.toggle('hidden', eligCount === 0);
+  }
+  const stock = computeWarehouseStock(state.warehouse, state.sessions, state.ledger);
+  const lowCount = stock.lowCards.length + stock.lowShields.length;
+  [els.adminInvNavBadge, els.mgrInvNavBadge].forEach(el => {
+    if (!el) return;
+    el.textContent = String(lowCount);
+    el.classList.toggle('hidden', lowCount === 0);
+  });
+}
+
 function renderAdminView() {
+  updateNavBadges();
   els.adminTabEligibleBtn.setAttribute('aria-pressed', String(ui.adminTab === 'eligible'));
   els.adminTabSwapBtn.setAttribute('aria-pressed', String(ui.adminTab === 'swap'));
   els.adminTabInvBtn.setAttribute('aria-pressed', String(ui.adminTab === 'inv'));
@@ -1821,7 +1815,7 @@ function renderAdminView() {
   els.adminInvPanel.classList.toggle('hidden', ui.adminTab !== 'inv');
 
   if (ui.adminTab === 'eligible') renderAdminEligible();
-  else if (ui.adminTab === 'swap') renderAdminSwap();
+  else if (ui.adminTab === 'swap') renderAdminSwap(true);
   else renderWarehousePanel(els.adminInvContainer);
 }
 
@@ -1831,23 +1825,59 @@ function renderAdminView() {
 
 function renderAdminEligible() {
   const active = state.students.filter(s => !s.archived);
-  const eligible = active.map(s => ({ s, st: getStudentState(s) })).filter(x => x.st.isEligibleForNextShield && x.st.nextShield);
+  const allEligible = active.map(s => ({ s, st: getStudentState(s) })).filter(x => x.st.isEligibleForNextShield && x.st.nextShield);
 
   const prep = {};
-  eligible.forEach(({ st }) => { prep[st.nextShield.name] = (prep[st.nextShield.name] || 0) + 1; });
-  els.adminPrepSummary.textContent = eligible.length ? `جهّز على طاولتك ${eligible.length} درعاً جاهزاً للتسليم:` : 'لا يوجد طلاب مؤهّلون لدرع الآن.';
-  els.adminPrepChips.innerHTML = Object.entries(prep).map(([nm, cnt]) => `<span class="prep-chip tabular">${cnt} ${escapeHtml(nm)}</span>`).join('');
+  const byHalaqa = new Map();
+  allEligible.forEach(({ s, st }) => {
+    prep[st.nextShield.name] = (prep[st.nextShield.name] || 0) + 1;
+    byHalaqa.set(s.halaqaId, (byHalaqa.get(s.halaqaId) || 0) + 1);
+  });
+
+  if (ui.adminEligFilterHalaqa !== 'all' && !byHalaqa.has(ui.adminEligFilterHalaqa)) {
+    ui.adminEligFilterHalaqa = 'all';
+  }
+  if (ui.adminEligFilterShield !== 'all' && !prep[ui.adminEligFilterShield]) {
+    ui.adminEligFilterShield = 'all';
+  }
+
+  els.adminPrepSummary.textContent = allEligible.length
+    ? `جهّز على طاولتك ${allEligible.length} درعاً جاهزاً للتسليم:`
+    : 'لا يوجد طلاب مؤهّلون لدرع الآن.';
+  els.adminPrepChips.innerHTML = Object.entries(prep).map(([nm, cnt]) => {
+    const activeCls = ui.adminEligFilterShield === nm ? 'is-active' : '';
+    return `<button type="button" class="prep-chip tabular ${activeCls}" data-filter-shield="${escapeHtml(nm)}">${cnt} ${escapeHtml(nm)}</button>`;
+  }).join('');
+
+  if (byHalaqa.size > 1) {
+    const chips = [`<button type="button" class="filter-chip ${ui.adminEligFilterHalaqa === 'all' ? 'is-active' : ''}" data-filter-hq="all">الكل (${allEligible.length})</button>`];
+    Array.from(byHalaqa.entries()).forEach(([hid, cnt]) => {
+      const h = getHalaqaById(hid);
+      chips.push(`<button type="button" class="filter-chip ${ui.adminEligFilterHalaqa === hid ? 'is-active' : ''}" data-filter-hq="${hid}">${escapeHtml(h?.name || '')} (${cnt})</button>`);
+    });
+    els.adminEligHalaqaFilter.innerHTML = chips.join('');
+    els.adminEligHalaqaFilter.classList.remove('hidden');
+  } else {
+    els.adminEligHalaqaFilter.innerHTML = '';
+    els.adminEligHalaqaFilter.classList.add('hidden');
+  }
+
+  const eligible = allEligible.filter(({ s, st }) => {
+    if (ui.adminEligFilterHalaqa !== 'all' && s.halaqaId !== ui.adminEligFilterHalaqa) return false;
+    if (ui.adminEligFilterShield !== 'all' && st.nextShield.name !== ui.adminEligFilterShield) return false;
+    return true;
+  });
 
   els.adminEligibleList.innerHTML = eligible.length === 0
     ? '<div class="empty-state">يمكنك استخدام «بحث وتبديل» للبحث عن أي طالب في المسجد وتبديل كروته أو تسليم درعه مباشرةً.</div>'
     : eligible.map(({ s, st }) => {
         const h = getHalaqaById(s.halaqaId);
-        return `<div class="ledger-row" style="flex-direction:column;align-items:stretch;gap:7px">
+        return `<div class="ledger-row" style="flex-direction:column;align-items:stretch;gap:8px">
           <div class="rank-row-top">
             <span class="roster-name">${escapeHtml(s.name)} <span class="shield-tag">· ${escapeHtml(h?.name || '')}</span></span>
             <span class="extra-mini is-eligible">⟵ ${escapeHtml(st.nextShield.name)}</span>
           </div>
-          <button type="button" class="btn-indigo-full" style="min-height:40px;font-size:13px" data-adm-deliver="${s.id}">✓ تسليم الدرع وإعادة الكروت</button>
+          <button type="button" class="btn-indigo-full" style="min-height:42px;font-size:13px" data-adm-deliver="${s.id}">✓ تسليم الدرع وإعادة الكروت</button>
         </div>`;
       }).join('');
 
@@ -1855,16 +1885,33 @@ function renderAdminEligible() {
   els.adminRecentLedger.innerHTML = recent.length === 0
     ? '<div class="empty-state">لا توجد عمليات مسجّلة اليوم</div>'
     : recent.map(e => {
-        const desc = e.type === 'shield_redeem'
-          ? `تسليم درع ${escapeHtml(e.shieldName || '')}`
-          : 'تبديل كروت';
+        const desc = escapeHtml(formatLedgerDetails(e));
+        const rel = formatRelativeTimeAr(e.createdAt);
+        const byMeta = [rel, e.createdBy].filter(Boolean).join(' · ');
         return `<div class="ledger-row ${e.reversed ? 'is-reversed' : ''}">
-          <span class="roster-info"><span class="roster-name" style="font-size:14px">${escapeHtml(e.studentName || '')}</span><span class="panel-meta">${desc} · ${escapeHtml(e.createdBy || '')}</span></span>
+          <span class="roster-info">
+            <span class="roster-name" style="font-size:14px">${escapeHtml(e.studentName || '')}</span>
+            <span class="panel-meta" style="color:var(--ink);font-weight:700">${desc}</span>
+            <span class="panel-meta">${escapeHtml(byMeta)}</span>
+          </span>
           ${e.reversed ? '<span class="shield-tag">تم التراجع</span>' : `<button type="button" class="btn-undo-ledger" data-undo-ldg="${e.id}">↩ تراجع</button>`}
         </div>`;
       }).join('');
 }
 
+els.adminPrepChips.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-filter-shield]');
+  if (!b) return;
+  const val = b.dataset.filterShield;
+  ui.adminEligFilterShield = ui.adminEligFilterShield === val ? 'all' : val;
+  renderAdminEligible();
+});
+els.adminEligHalaqaFilter.addEventListener('click', (e) => {
+  const b = e.target.closest('[data-filter-hq]');
+  if (!b) return;
+  ui.adminEligFilterHalaqa = b.dataset.filterHq;
+  renderAdminEligible();
+});
 els.adminEligibleList.addEventListener('click', (e) => {
   const b = e.target.closest('[data-adm-deliver]');
   if (b) openRedeemDialog(b.dataset.admDeliver);
@@ -1880,78 +1927,87 @@ els.adminRecentLedger.addEventListener('click', async (e) => {
   }
 });
 
-function renderAdminSwap() {
-  const q = normalizeArabic(ui.adminSearch);
-  const allActive = state.students.filter(s => !s.archived).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
-  const results = q ? allActive.filter(s => normalizeArabic(s.name).includes(q)) : allActive.slice(0, 10);
-
-  els.adminSearchResults.innerHTML = results.length === 0
-    ? '<div class="empty-state">لا يوجد طالب مطابق</div>'
-    : results.slice(0, 15).map(s => {
-        const h = getHalaqaById(s.halaqaId);
-        const st = getStudentState(s);
-        return `<button type="button" class="roster-btn ${s.id === ui.adminSelectedStudentId ? 'is-selected' : ''}" data-adm-pick="${s.id}">
-          <span class="roster-info">
-            <span class="roster-name-line"><span class="roster-name">${escapeHtml(s.name)}</span><span class="shield-tag">· ${escapeHtml(h?.name || '')}</span></span>
-            <span class="roster-balance-line"><span>${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}</span><span>· معه: ${st.pocketCore}</span>${st.isEligibleForNextShield ? '<span class="extra-mini is-eligible">مؤهّل لدرع</span>' : ''}</span>
-          </span>
-          <span class="edit-chip" style="color:#3730a3">اختيار</span>
-        </button>`;
-      }).join('');
-
+function renderAdminSelectedCard() {
   const sel = state.students.find(s => s.id === ui.adminSelectedStudentId);
-  if (!sel) { els.adminSelectedStudentCard.classList.add('hidden'); return; }
+  if (!sel) {
+    els.adminSearchCard.classList.remove('hidden');
+    els.adminPickAnotherBar.classList.add('hidden');
+    els.adminSelectedStudentCard.classList.add('hidden');
+    return;
+  }
+
+  // Hide search list while focusing on a student so the card sits right at the top
+  els.adminSearchCard.classList.add('hidden');
+  els.adminPickAnotherBar.classList.remove('hidden');
+
   const st = getStudentState(sel);
   const h = getHalaqaById(sel.halaqaId);
   const next = st.nextShield;
+
+  // Prevent selecting the same card type in both rows
+  if (ui.adminSwapFrom === ui.adminSwapTo) {
+    ui.adminSwapTo = CORE_CARDS.find(c => c.key !== ui.adminSwapFrom)?.key || 'quran';
+  }
+
   const isGold = ui.adminSwapFrom === 'gold';
   const giveAmt = isGold ? ui.adminSwapMult : ui.adminSwapMult * 3;
   const takeAmt = ui.adminSwapMult;
+  const fromBal = Number(st.pool[ui.adminSwapFrom]) || 0;
+  const toBal = Number(st.pool[ui.adminSwapTo]) || 0;
+  const lowFromWarn = fromBal < giveAmt;
 
   els.adminSelectedStudentCard.classList.remove('hidden');
   els.adminSelectedStudentCard.innerHTML = `
     <div class="panel-title-row">
       <div>
         <h2 class="panel-title">${escapeHtml(sel.name)} — ${escapeHtml(h?.name || '')}</h2>
-        <p class="panel-meta">${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}${next ? ` · المطلوب: ${st.missingUnits} لـ ${escapeHtml(next.name)}` : ' · 👑 القمة'}</p>
+        <p class="panel-meta">${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}${next ? ` · المطلوب: ${st.missingUnits} لـ ${escapeHtml(next.name)}` : ' · 👑 القمة'} · <strong style="color:var(--c-gold)">🌟 الذهبي معه: ${st.pool.gold}</strong></p>
       </div>
       <button type="button" class="btn-zero-present" id="admEditSelBtn">تعديل / نقل</button>
     </div>
 
     ${next ? `
-      <div class="req-boxes-5">
+      <div class="req-boxes-5 ${next.goldReq > 0 ? 'is-6' : ''}">
         ${CORE_CARDS.map(c => {
           const have = st.pool[c.key] || 0, need = next.req[c.key] || 0;
           return `<div class="req-box ${have >= need ? 'is-met' : 'is-missing'}"><span>${c.icon}</span><span class="tabular">${have}/${need}</span></div>`;
         }).join('')}
+        ${next.goldReq > 0 ? `<div class="req-box ${st.pool.gold >= next.goldReq ? 'is-met' : 'is-missing'}"><span>🌟</span><span class="tabular">${st.pool.gold}/${next.goldReq}</span></div>` : ''}
       </div>
       <button type="button" class="btn-indigo-full" id="admDeliverSelBtn">✓ تسليم درع ${escapeHtml(next.name)}</button>
     ` : ''}
 
-    <hr style="border:0;border-top:1px solid var(--line);margin:4px 0" />
-    <p class="swap-2row-label">الصف العلوي — أخذت من الطالب (نوع واحد فقط):</p>
-    <div class="swap-grid-top">
-      ${[...CORE_CARDS, { key: 'gold', label: 'الذهبي', icon: '🌟', hex: '#b45309' }].map(c => `
-        <button type="button" class="swap-tile-btn ${ui.adminSwapFrom === c.key ? 'is-from-sel' : ''}" style="--tile-color:${c.hex}" data-a-from="${c.key}">
-          <span>${c.icon} ${c.label}</span>
-          <span class="swap-bal tabular">معه: ${st.pool[c.key] || 0}</span>
-        </button>`).join('')}
+    <div class="swap-section-box">
+      <p class="swap-2row-label">الصف العلوي — أخذت من الطالب (نوع واحد فقط):</p>
+      <div class="swap-grid-top">
+        ${[...CORE_CARDS, { key: 'gold', label: 'الذهبي', icon: '🌟', hex: '#CA8A04' }].map(c => `
+          <button type="button" class="swap-tile-btn ${ui.adminSwapFrom === c.key ? 'is-from-sel' : ''}" style="--tile-color:${c.hex}" data-a-from="${c.key}">
+            <span>${c.icon} ${c.label}</span>
+            <span class="swap-bal tabular">معه: ${st.pool[c.key] || 0}</span>
+          </button>`).join('')}
+      </div>
+
+      <p class="swap-2row-label" style="margin-top:10px">الصف السفلي — أعطيت الطالب:</p>
+      <div class="swap-grid-bot">
+        ${CORE_CARDS.map(c => {
+          const isDisabled = ui.adminSwapFrom === c.key;
+          return `<button type="button" class="swap-tile-btn ${ui.adminSwapTo === c.key ? 'is-to-sel' : ''}" data-a-to="${c.key}" ${isDisabled ? 'disabled' : ''}>
+            <span>${c.icon} ${c.label}</span>
+            <span class="swap-bal tabular">معه: ${st.pool[c.key] || 0}</span>
+          </button>`;
+        }).join('')}
+      </div>
+
+      <div class="swap-mult-grid" style="margin-top:10px">
+        ${[1, 2, 3].map(m => `<button type="button" class="swap-mult-btn tabular ${ui.adminSwapMult === m ? 'is-active' : ''}" data-a-mult="${m}">×${m} (${isGold ? m : m * 3} ⟵ ${m})</button>`).join('')}
+      </div>
     </div>
 
-    <p class="swap-2row-label" style="margin-top:6px">الصف السفلي — أعطيت الطالب:</p>
-    <div class="swap-grid-bot">
-      ${CORE_CARDS.map(c => `
-        <button type="button" class="swap-tile-btn ${ui.adminSwapTo === c.key ? 'is-to-sel' : ''}" data-a-to="${c.key}">
-          <span>${c.icon} ${c.label}</span>
-        </button>`).join('')}
-    </div>
-
-    <div class="swap-mult-grid">
-      ${[1, 2, 3].map(m => `<button type="button" class="swap-mult-btn tabular ${ui.adminSwapMult === m ? 'is-active' : ''}" data-a-mult="${m}">×${m}</button>`).join('')}
-    </div>
+    ${lowFromWarn ? `<div class="upgrade-banner" style="text-align:right">تنبيه غير مانع: الرصيد المسجّل للطالب من «${KEY_TO_LABEL[ui.adminSwapFrom]}» (${fromBal}) أقل من (${giveAmt}). إن كان الأستاذ لم يزامن كروت اليوم يمكنك المتابعة وسيُسوّى الرصيد لاحقاً.</div>` : ''}
 
     <div class="swap-calc-banner tabular">
-      أخذت ${giveAmt} ${KEY_TO_LABEL[ui.adminSwapFrom]} ⟵ أعطيت ${takeAmt} ${KEY_TO_LABEL[ui.adminSwapTo]}
+      <div>أخذت ${giveAmt} ${KEY_TO_LABEL[ui.adminSwapFrom]} ⟵ أعطيت ${takeAmt} ${KEY_TO_LABEL[ui.adminSwapTo]}</div>
+      <div class="swap-preview-after">بعد التبديل: ${KEY_TO_LABEL[ui.adminSwapFrom]} ${fromBal} ⟵ ${Math.max(0, fromBal - giveAmt)} · ${KEY_TO_LABEL[ui.adminSwapTo]} ${toBal} ⟵ ${toBal + takeAmt}</div>
     </div>
     <button type="button" class="btn-primary-flex" id="admConfirmSwapBtn" style="width:100%">✓ تنفيذ التبديل وتحديث المخزون</button>
   `;
@@ -1991,18 +2047,58 @@ function renderAdminSwap() {
   };
 }
 
-els.adminSearchInput.addEventListener('input', (e) => { ui.adminSearch = e.target.value; renderAdminSwap(); });
+function renderAdminSwap(includeList = true) {
+  if (includeList) {
+    const q = normalizeArabic(ui.adminSearch);
+    const allActive = state.students.filter(s => !s.archived).sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+    const results = q ? allActive.filter(s => normalizeArabic(s.name).includes(q)) : allActive.slice(0, 12);
+
+    els.adminSearchResults.innerHTML = results.length === 0
+      ? '<div class="empty-state">لا يوجد طالب مطابق</div>'
+      : results.slice(0, 18).map(s => {
+          const h = getHalaqaById(s.halaqaId);
+          const st = getStudentState(s);
+          return `<button type="button" class="roster-btn ${s.id === ui.adminSelectedStudentId ? 'is-selected' : ''}" data-adm-pick="${s.id}">
+            <span class="roster-info">
+              <span class="roster-name-line"><span class="roster-name">${escapeHtml(s.name)}</span><span class="shield-tag">· ${escapeHtml(h?.name || '')}</span></span>
+              <span class="roster-balance-line"><span>${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}</span><span>· معه: ${st.pocketCore}</span>${st.pool.gold > 0 ? `<span class="extra-mini is-gold tabular">ذهبي ${st.pool.gold}</span>` : ''}${st.isEligibleForNextShield ? '<span class="extra-mini is-eligible">مؤهّل لدرع</span>' : ''}</span>
+            </span>
+            <span class="edit-chip" style="color:var(--admin-hdr)">اختيار</span>
+          </button>`;
+        }).join('');
+  }
+  renderAdminSelectedCard();
+}
+
+els.adminSearchInput.addEventListener('input', (e) => { ui.adminSearch = e.target.value; renderAdminSwap(true); });
+els.adminSearchClearBtn.addEventListener('click', () => {
+  ui.adminSearch = '';
+  els.adminSearchInput.value = '';
+  els.adminSearchInput.focus();
+  renderAdminSwap(true);
+});
+els.adminPickAnotherBtn.addEventListener('click', () => {
+  ui.adminSelectedStudentId = '';
+  ui.adminSearch = '';
+  els.adminSearchInput.value = '';
+  renderAdminSwap(true);
+  els.adminSearchInput.focus();
+});
 els.adminSearchResults.addEventListener('click', (e) => {
   const b = e.target.closest('[data-adm-pick]');
-  if (b) { ui.adminSelectedStudentId = b.dataset.admPick; renderAdminSwap(); }
+  if (b) {
+    ui.adminSelectedStudentId = b.dataset.admPick;
+    renderAdminSelectedCard();
+    window.scrollTo({ top: 0 });
+  }
 });
 els.adminSelectedStudentCard.addEventListener('click', (e) => {
   const f = e.target.closest('[data-a-from]');
-  if (f) { ui.adminSwapFrom = f.dataset.aFrom; renderAdminSwap(); return; }
+  if (f) { ui.adminSwapFrom = f.dataset.aFrom; renderAdminSelectedCard(); return; }
   const t = e.target.closest('[data-a-to]');
-  if (t) { ui.adminSwapTo = t.dataset.aTo; renderAdminSwap(); return; }
+  if (t && !t.disabled) { ui.adminSwapTo = t.dataset.aTo; renderAdminSelectedCard(); return; }
   const m = e.target.closest('[data-a-mult]');
-  if (m) { ui.adminSwapMult = Number(m.dataset.aMult); renderAdminSwap(); }
+  if (m) { ui.adminSwapMult = Number(m.dataset.aMult); renderAdminSelectedCard(); }
 });
 els.adminAddStudentBtn.addEventListener('click', () => openAddStudentDialog(true));
 
@@ -2010,9 +2106,20 @@ els.adminAddStudentBtn.addEventListener('click', () => openAddStudentDialog(true
 function renderWarehousePanel(container) {
   const stock = computeWarehouseStock(state.warehouse, state.sessions, state.ledger);
   const lowCount = stock.lowCards.length + stock.lowShields.length;
+  updateNavBadges();
+
+  const recentBatches = [...(state.warehouse?.batches || [])].slice(-5).reverse();
+  const batchesHtml = recentBatches.map(b => {
+    const parts = [];
+    if (b.cards) Object.entries(b.cards).forEach(([k, v]) => { if (v > 0) parts.push(`+${v} ${KEY_TO_LABEL[k] || k}`); });
+    if (b.shields) Object.entries(b.shields).forEach(([k, v]) => { if (v > 0) parts.push(`+${v} ${shieldNameByIndex(Number(k))}`); });
+    const meta = [formatRelativeTimeAr(b.at), b.by].filter(Boolean).join(' · ');
+    return `<div class="ledger-row"><span class="roster-info"><span class="roster-name" style="font-size:13px">${escapeHtml(parts.join('، ') || 'دفعة مخزون')}</span><span class="panel-meta">${escapeHtml(meta)}</span></span></div>`;
+  }).join('');
 
   container.innerHTML = `
-    ${lowCount > 0 ? `<section class="panel-card is-alert"><h2 class="panel-title" style="color:#b91c1c">⚠️ تنبيه نقص في المخزون (${lowCount})</h2><p class="panel-meta">الكروت المنخفضة: ${stock.lowCards.map(k => KEY_TO_LABEL[k]).join('، ') || 'لا يوجد'} · الدروع المنخفضة: ${stock.lowShields.map(i => shieldNameByIndex(i)).join('، ') || 'لا يوجد'}</p></section>` : ''}
+    ${lowCount > 0 ? `<section class="panel-card is-alert"><h2 class="panel-title" style="color:#9F1239">تنبيه نقص في المخزون (${lowCount})</h2><p class="panel-meta">الكروت المنخفضة: ${stock.lowCards.map(k => KEY_TO_LABEL[k]).join('، ') || 'لا يوجد'} · الدروع المنخفضة: ${stock.lowShields.map(i => shieldNameByIndex(i)).join('، ') || 'لا يوجد'}</p></section>` : ''}
+    <button type="button" class="btn-outline-full" data-open-bulk-inv="1">جرد سريع للمخزون (تعديل الكل في صفحة واحدة)</button>
     <section class="panel-card">
       <h2 class="panel-title">مخزون الكروت المطبوعة</h2>
       <p class="panel-meta">يُخصم تلقائياً ما يوزّعه الأساتذة، وتعود الكروت تلقائياً عند تبديل الدروع أو المقايضة.</p>
@@ -2048,10 +2155,77 @@ function renderWarehousePanel(container) {
         }).join('')}
       </div>
     </section>
+    ${recentBatches.length > 0 ? `<details class="accordion-item"><summary><span>آخر 5 دفعات طباعة مضافة</span><span class="summary-badge tabular">${recentBatches.length}</span></summary><div class="details-body">${batchesHtml}</div></details>` : ''}
   `;
 }
 
+function openBulkInvDialog() {
+  const stock = computeWarehouseStock(state.warehouse, state.sessions, state.ledger);
+  $('bulkInvError').textContent = '';
+  $('bulkInvList').innerHTML = `
+    <div class="bulk-audit-card">
+      <p class="form-label">الكروت المطبوعة (العدد الفعلي في الخزانة)</p>
+      <div class="bulk-audit-grid">
+        ${INVENTORY_CARDS.map(c => `<label class="bulk-num-field"><span>${c.icon} ${c.label}</span><input type="number" min="0" max="100000" inputmode="numeric" class="tabular" data-bi-kind="card" data-bi-key="${c.key}" data-bi-cur="${stock.cards[c.key] ?? 0}" value="${stock.cards[c.key] ?? 0}" /></label>`).join('')}
+      </div>
+    </div>
+    <div class="bulk-audit-card">
+      <p class="form-label">الدروع الستة (العدد الفعلي في الخزانة)</p>
+      <div class="bulk-audit-grid">
+        ${SHIELD_DEFS.map(sh => `<label class="bulk-num-field"><span>${sh.name}</span><input type="number" min="0" max="100000" inputmode="numeric" class="tabular" data-bi-kind="shield" data-bi-key="${sh.idx}" data-bi-cur="${stock.shields[String(sh.idx)] ?? 0}" value="${stock.shields[String(sh.idx)] ?? 0}" /></label>`).join('')}
+      </div>
+    </div>`;
+  $('bulkInvDialog').showModal();
+}
+
+$('bulkInvCloseBtn').addEventListener('click', () => $('bulkInvDialog').close());
+$('bulkInvSaveBtn').addEventListener('click', async () => {
+  const inputs = Array.from($('bulkInvList').querySelectorAll('input[data-bi-kind]'));
+  const emptyCards = { prayer: 0, quran: 0, knowledge: 0, excellence: 0, horsemanship: 0, gold: 0, dalil: 0, red: 0 };
+  const emptyShields = { '1': 0, '2': 0, '3': 0, '4': 0, '5': 0, '6': 0 };
+  const wh = state.warehouse || {
+    termId: state.termId,
+    initialCards: { ...emptyCards },
+    initialShields: { ...emptyShields },
+    cardAdjustments: { ...emptyCards },
+    shieldAdjustments: { ...emptyShields },
+    batches: []
+  };
+  const nextCardAdj = { ...emptyCards, ...(wh.cardAdjustments || {}) };
+  const nextShieldAdj = { ...emptyShields, ...(wh.shieldAdjustments || {}) };
+  for (const inp of inputs) {
+    const num = parseInt(inp.value, 10);
+    const cur = parseInt(inp.dataset.biCur, 10) || 0;
+    if (!Number.isFinite(num) || num < 0 || num > 100000) {
+      $('bulkInvError').textContent = 'جميع الأعداد يجب أن تكون بين 0 و 100000.';
+      return;
+    }
+    const delta = num - cur;
+    if (delta === 0) continue;
+    if (inp.dataset.biKind === 'card') {
+      const val = (Number(nextCardAdj[inp.dataset.biKey]) || 0) + delta;
+      if (val < -100000 || val > 100000) { $('bulkInvError').textContent = 'قيمة تسوية خارج الحد المسموح.'; return; }
+      nextCardAdj[inp.dataset.biKey] = val;
+    } else {
+      const val = (Number(nextShieldAdj[inp.dataset.biKey]) || 0) + delta;
+      if (val < -100000 || val > 100000) { $('bulkInvError').textContent = 'قيمة تسوية خارج الحد المسموح.'; return; }
+      nextShieldAdj[inp.dataset.biKey] = val;
+    }
+  }
+  const nowIso = new Date().toISOString();
+  const updateFields = { cardAdjustments: nextCardAdj, shieldAdjustments: nextShieldAdj, updatedAt: nowIso, updatedBy: state.emailKey };
+  try {
+    await setDoc(doc(db, 'warehouse', state.termId), state.warehouse ? updateFields : { ...wh, ...updateFields }, { merge: true });
+    $('bulkInvDialog').close();
+    showToast('✓ تم حفظ الجرد الفعلي للمخزون');
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `warehouse/${state.termId}`);
+    showToast('تعذر حفظ جرد المخزون', true);
+  }
+});
+
 function handleInvClick(e) {
+  if (e.target.closest('[data-open-bulk-inv]')) { openBulkInvDialog(); return; }
   const btn = e.target.closest('[data-inv-op]');
   if (!btn) return;
   const { invOp, invKind, invKey } = btn.dataset;
@@ -2119,8 +2293,9 @@ $('invDialogSaveBtn').addEventListener('click', async () => {
   }
 });
 
-// ==================== MANAGER DASHBOARD (🟤 لوحة المدير) ====================
+// ==================== MANAGER DASHBOARD (لوحة المدير) ====================
 function renderManagerView() {
+  updateNavBadges();
   els.mgrTabOverviewBtn.setAttribute('aria-pressed', String(ui.mgrTab === 'overview'));
   els.mgrTabInvBtn.setAttribute('aria-pressed', String(ui.mgrTab === 'inv'));
   els.mgrTabAccessBtn.setAttribute('aria-pressed', String(ui.mgrTab === 'access'));
@@ -2140,8 +2315,50 @@ function renderManagerView() {
 });
 
 function renderManagerOverview() {
-  els.mgrMonthAvgTitle.textContent = `المتوسط الشهري لكل حلقة — ${formatMonthLabel(dateCtx.currentMonthKey)} (4.5 – 5.8)`;
   const sortedH = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar'));
+  const activeHalaqas = sortedH.filter(h => getStudentsForHalaqa(h.id, false).length > 0);
+  const submittedLatestCount = activeHalaqas.filter(h => {
+    const s = getSessionDoc(h.id, dateCtx.latestValidSaturdayISO);
+    return s?.status === 'submitted';
+  }).length;
+  let totalLatestPresent = 0;
+  activeHalaqas.forEach(h => {
+    const s = getSessionDoc(h.id, dateCtx.latestValidSaturdayISO);
+    if (s) totalLatestPresent += computeWeekStats(getStudentsForHalaqa(h.id, false), s, false).presentCount;
+  });
+  const totalEligible = state.students.filter(s => !s.archived && getStudentState(s).isEligibleForNextShield).length;
+  const stock = computeWarehouseStock(state.warehouse, state.sessions, state.ledger);
+  const lowInvCount = stock.lowCards.length + stock.lowShields.length;
+
+  els.mgrKpiStrip.innerHTML = `
+    <div class="kpi-strip-item is-emerald">
+      <div class="kpi-strip-num tabular">${submittedLatestCount}/${activeHalaqas.length}</div>
+      <div class="kpi-strip-lbl">حلقات أُرسلت</div>
+    </div>
+    <div class="kpi-strip-item">
+      <div class="kpi-strip-num tabular">${totalLatestPresent}</div>
+      <div class="kpi-strip-lbl">حضور الأسبوع</div>
+    </div>
+    <button type="button" class="kpi-strip-item ${totalEligible > 0 ? 'is-amber' : ''}" id="mgrKpiEligBtn">
+      <div class="kpi-strip-num tabular">${totalEligible}</div>
+      <div class="kpi-strip-lbl">دروع للتسليم</div>
+    </button>
+    <button type="button" class="kpi-strip-item ${lowInvCount > 0 ? 'is-red' : ''}" id="mgrKpiInvBtn">
+      <div class="kpi-strip-num tabular">${lowInvCount}</div>
+      <div class="kpi-strip-lbl">تنبيه مخزون</div>
+    </button>`;
+  const kpiElig = $('mgrKpiEligBtn');
+  if (kpiElig) kpiElig.onclick = () => { if (state.member?.isAdmin) { ui.adminTab = 'eligible'; setMode('admin'); } };
+  const kpiInv = $('mgrKpiInvBtn');
+  if (kpiInv) kpiInv.onclick = () => { ui.mgrTab = 'inv'; renderManagerView(); };
+
+  // Build available months selector
+  const monthSet = new Set([dateCtx.currentMonthKey]);
+  state.sessions.forEach(s => { if (s?.weekIso) monthSet.add(s.weekIso.slice(0, 7)); });
+  const monthsDesc = Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+  if (!monthsDesc.includes(ui.mgrSelectedMonth)) ui.mgrSelectedMonth = monthsDesc[0];
+  els.mgrMonthSelect.innerHTML = monthsDesc.map(ym => `<option value="${ym}" ${ym === ui.mgrSelectedMonth ? 'selected' : ''}>${formatMonthLabel(ym, true)}${ym === dateCtx.currentMonthKey ? ' (الحالي)' : ''}</option>`).join('');
+  els.mgrMonthAvgTitle.textContent = `المتوسط الشهري — ${formatMonthLabel(ui.mgrSelectedMonth)}`;
 
   // 1. Overdue Radar
   const radarItems = [];
@@ -2151,44 +2368,58 @@ function renderManagerOverview() {
     const lastSub = getSessionsForHalaqa(h.id).filter(s => s.status === 'submitted').sort((a, b) => b.weekIso.localeCompare(a.weekIso))[0];
     if (!lastSub || lastSub.weekIso < dateCtx.latestValidSaturdayISO) {
       const reason = lastSub ? `آخر رصد مُرسَل: ${formatSaturdayLabel(lastSub.weekIso, dateCtx)}` : 'لم يُرسَل أي رصد بعد';
-      radarItems.push({ label: `حلقة ${h.name} (${h.teacherName || ''})`, reason });
+      radarItems.push({ halaqaId: h.id, label: `حلقة ${h.name} (${h.teacherName || ''})`, reason });
     }
   });
   const lastLedger = [...state.ledger].sort((a, b) => (b.createdAt || '').localeCompare(a.createdAt || ''))[0];
   const daysSinceAdm = lastLedger ? Math.floor((Date.now() - Date.parse(lastLedger.createdAt)) / 86400000) : 99;
   if (daysSinceAdm >= 10) {
-    radarItems.push({ label: 'طاولة الإداري (تبديل الدروع)', reason: lastLedger ? `آخر عملية منذ ${daysSinceAdm} يوماً` : 'لا توجد عمليات تبديل مسجّلة بعد' });
+    radarItems.push({ halaqaId: '', label: 'طاولة الإداري (تبديل الدروع)', reason: lastLedger ? `آخر عملية منذ ${daysSinceAdm} يوماً` : 'لا توجد عمليات تبديل مسجّلة بعد' });
   }
 
   els.mgrRadarCard.classList.toggle('hidden', radarItems.length === 0);
+  els.mgrCopyAllRemindBtn.classList.toggle('hidden', radarItems.length < 2);
+  els.mgrCopyAllRemindBtn.onclick = () => {
+    copyText(buildBulkOverdueReminderMessage(radarItems), document.body, (ok) => showToast(ok ? 'تم نسخ رسالة التذكير الجماعي ✓' : 'تعذر النسخ', !ok));
+  };
   els.mgrRadarList.innerHTML = radarItems.map((it, i) => `
     <div class="radar-row">
       <span class="roster-info"><span class="roster-name" style="font-size:13px">${escapeHtml(it.label)}</span><span class="panel-meta">${escapeHtml(it.reason)}</span></span>
-      <button type="button" class="btn-remind" data-remind-idx="${i}">📋 تذكير</button>
+      <div style="display:flex;gap:5px;flex-shrink:0">
+        ${it.halaqaId ? `<button type="button" class="btn-zero-present" style="min-height:34px;padding:0 8px" data-mgr-open-h="${it.halaqaId}">فتح</button>` : ''}
+        <button type="button" class="btn-remind" data-remind-idx="${i}">تذكير</button>
+      </div>
     </div>`).join('');
   els.mgrRadarList.onclick = (e) => {
+    const openH = e.target.closest('[data-mgr-open-h]');
+    if (openH) {
+      ui.activeHalaqaId = openH.dataset.mgrOpenH;
+      setMode('halaqa', 'roster', 'manager');
+      return;
+    }
     const b = e.target.closest('[data-remind-idx]');
     if (!b) return;
     const it = radarItems[Number(b.dataset.remindIdx)];
     copyText(buildAdminReminderMessage(it.label, it.reason), document.body, (ok) => showToast(ok ? 'تم نسخ رسالة التذكير ✓' : 'تعذر النسخ', !ok));
   };
 
-  // 2. Per-Halaqa Monthly Average & فارس الشهر
+  // 2. Per-Halaqa Monthly Average & فارس الشهر for selected month
   els.mgrHalaqasList.innerHTML = sortedH.map(h => {
     const hStudsAll = getStudentsForHalaqa(h.id, true);
     const activeCnt = hStudsAll.filter(s => !s.archived).length;
     const hist = computeHalaqaHistory(hStudsAll, getSessionsForHalaqa(h.id), dateCtx);
-    const mAvg = hist.currentMonth.avgCore;
-    const hasM = hist.currentMonth.attendances > 0;
+    const mr = hist.monthlyResults[ui.mgrSelectedMonth];
+    const mAvg = mr?.avgCore || 0;
+    const hasM = (mr?.attendances || 0) > 0;
     const pillCls = !hasM ? 'avg-status-pill' : (mAvg < 4.5 ? 'avg-status-pill is-low' : (mAvg > 5.8 ? 'avg-status-pill is-high' : 'avg-status-pill is-ideal'));
     const pillTxt = !hasM ? 'بلا جلسات' : `${mAvg.toFixed(1)} كرت`;
-    const champ = hist.currentMonth.top5[0];
+    const champ = mr?.top5?.[0];
     return `<button type="button" class="halaqa-summary-card" data-mgr-open-h="${h.id}">
       <div class="rank-row-top">
         <span class="roster-name">حلقة ${escapeHtml(h.name)}</span>
         <span class="${pillCls} tabular">${pillTxt}</span>
       </div>
-      <div class="panel-meta">${escapeHtml(h.teacherName || '')} · ${activeCnt} طالباً${champ ? ` · 🏆 فارس الشهر: ${escapeHtml(champ.names.join('، '))} (${champ.score})` : ''}</div>
+      <div class="panel-meta">${escapeHtml(h.teacherName || '')} · ${activeCnt} طالباً${champ ? ` · فارس الشهر: ${escapeHtml(champ.names.join('، '))} (${champ.score})` : ''}</div>
     </button>`;
   }).join('');
 
@@ -2205,14 +2436,19 @@ function renderManagerOverview() {
       accumRows.push(`<div class="ledger-row" style="background:var(--surface)"><span class="roster-info"><span class="roster-name" style="font-size:14px">حلقة ${escapeHtml(h.name)}</span><span class="panel-meta tabular">${eligCnt} مؤهّل لدرع لم يُستلم · ${hoardCnt} لديه تراكم كروت</span></span><button type="button" class="btn-zero-present" data-mgr-open-h="${h.id}">فتح</button></div>`);
     }
   });
-  els.mgrAccumList.innerHTML = accumRows.length ? accumRows.join('') : '<div class="empty-state all-done">لا يوجد تراكم كروت غير مستبدلة حالياً ✅</div>';
+  els.mgrAccumList.innerHTML = accumRows.length ? accumRows.join('') : '<div class="empty-state all-done">لا يوجد تراكم كروت غير مستبدلة حالياً ✓</div>';
 }
+
+els.mgrMonthSelect.addEventListener('change', (e) => {
+  ui.mgrSelectedMonth = e.target.value;
+  renderManagerOverview();
+});
 
 const openHalaqaFromMgr = (e) => {
   const b = e.target.closest('[data-mgr-open-h]');
   if (!b) return;
   ui.activeHalaqaId = b.dataset.mgrOpenH;
-  setMode('halaqa', 'roster');
+  setMode('halaqa', 'roster', 'manager');
 };
 els.mgrHalaqasList.addEventListener('click', openHalaqaFromMgr);
 els.mgrAccumList.addEventListener('click', openHalaqaFromMgr);
@@ -2225,24 +2461,34 @@ function renderManagerAccess() {
       <button type="button" class="btn-zero-present" data-edit-hid="${h.id}">تعديل</button>
     </div>`).join('');
 
-  const sortedM = [...state.members].sort((a, b) => (a.email || '').localeCompare(b.email || ''));
-  els.mgrMembersList.innerHTML = sortedM.map(m => {
-    const chips = [];
-    if (m.isManager) chips.push('<span class="role-chip is-mgr">مدير</span>');
-    if (m.isAdmin) chips.push('<span class="role-chip is-adm">إداري</span>');
-    (m.halaqaIds || []).forEach(slug => {
-      const h = state.halaqas.find(x => x.slug === slug || x.id === slug || x.id === `${state.termId}__${slug}`);
-      chips.push(`<span class="role-chip is-tch">${escapeHtml(h ? h.name : slug)}</span>`);
-    });
-    return `<div class="member-row">
-      <div class="rank-row-top">
-        <span class="roster-info"><span class="roster-name" style="font-size:14px">${escapeHtml(m.displayName || m.email)}</span><span class="panel-meta" dir="ltr" style="text-align:right">${escapeHtml(m.email)}</span></span>
-        <button type="button" class="btn-zero-present" data-edit-mem="${escapeHtml(m.emailKey || m.email)}">صلاحيات</button>
-      </div>
-      <div class="role-chip-wrap">${chips.join('')}</div>
-    </div>`;
-  }).join('');
+  const q = normalizeArabic(ui.mgrMemberSearch);
+  const sortedM = [...state.members]
+    .filter(m => !q || normalizeArabic(m.displayName || '').includes(q) || normalizeArabic(m.email || '').includes(q))
+    .sort((a, b) => (a.email || '').localeCompare(b.email || ''));
+  els.mgrMembersList.innerHTML = sortedM.length === 0
+    ? '<div class="empty-state">لا يوجد حساب مطابق للبحث</div>'
+    : sortedM.map(m => {
+        const chips = [];
+        if (m.isManager) chips.push('<span class="role-chip is-mgr">مدير</span>');
+        if (m.isAdmin) chips.push('<span class="role-chip is-adm">إداري</span>');
+        (m.halaqaIds || []).forEach(slug => {
+          const h = state.halaqas.find(x => x.slug === slug || x.id === slug || x.id === `${state.termId}__${slug}`);
+          chips.push(`<span class="role-chip is-tch">${escapeHtml(h ? h.name : slug)}</span>`);
+        });
+        return `<div class="member-row">
+          <div class="rank-row-top">
+            <span class="roster-info"><span class="roster-name" style="font-size:14px">${escapeHtml(m.displayName || m.email)}</span><span class="panel-meta" dir="ltr" style="text-align:right">${escapeHtml(m.email)}</span></span>
+            <button type="button" class="btn-zero-present" data-edit-mem="${escapeHtml(m.emailKey || m.email)}">صلاحيات</button>
+          </div>
+          <div class="role-chip-wrap">${chips.join('')}</div>
+        </div>`;
+      }).join('');
 }
+
+els.mgrMemberSearch.addEventListener('input', (e) => {
+  ui.mgrMemberSearch = e.target.value;
+  renderManagerAccess();
+});
 
 // Halaqa Add/Edit Dialog
 els.mgrAddHalaqaBtn.addEventListener('click', () => {
@@ -2285,7 +2531,11 @@ $('hFormSaveBtn').addEventListener('click', async () => {
   }
 });
 
-// Member Allowlist Add/Edit Dialog
+// Member Allowlist Add/Edit Dialog (with 2-step delete confirmation)
+function resetMemberDeleteUI() {
+  $('mFormMainFooterRow').classList.remove('hidden');
+  $('mFormDeleteConfirmRow').classList.add('hidden');
+}
 function openMemberDialog(emailKey = null) {
   ui.editingMemberEmail = emailKey;
   const existing = emailKey ? state.members.find(m => (m.emailKey || m.email) === emailKey) : null;
@@ -2298,6 +2548,7 @@ function openMemberDialog(emailKey = null) {
   $('mFormIsMgr').disabled = isBoot;
   $('mFormIsAdm').disabled = isBoot;
   $('mFormDeleteBtn').classList.toggle('hidden', !existing || isBoot);
+  resetMemberDeleteUI();
   $('mFormError').textContent = '';
   const selected = new Set(existing?.halaqaIds || []);
   $('mFormHalaqasList').innerHTML = [...state.halaqas].sort((a, b) => a.name.localeCompare(b.name, 'ar')).map(h => {
@@ -2336,7 +2587,13 @@ $('mFormSaveBtn').addEventListener('click', async () => {
     showToast('تعذر حفظ الصلاحيات', true);
   }
 });
-$('mFormDeleteBtn').addEventListener('click', async () => {
+$('mFormDeleteBtn').addEventListener('click', () => {
+  if (!ui.editingMemberEmail || ui.editingMemberEmail === BOOTSTRAP_MANAGER_EMAIL) return;
+  $('mFormMainFooterRow').classList.add('hidden');
+  $('mFormDeleteConfirmRow').classList.remove('hidden');
+});
+$('mFormDeleteCancelBtn').addEventListener('click', resetMemberDeleteUI);
+$('mFormDeleteConfirmBtn').addEventListener('click', async () => {
   if (!ui.editingMemberEmail || ui.editingMemberEmail === BOOTSTRAP_MANAGER_EMAIL) return;
   try {
     await deleteDoc(doc(db, 'members', ui.editingMemberEmail));
@@ -2344,6 +2601,7 @@ $('mFormDeleteBtn').addEventListener('click', async () => {
     showToast('تم حذف الحساب من القائمة');
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, `members/${ui.editingMemberEmail}`);
+    showToast('تعذر حذف الحساب', true);
   }
 });
 
@@ -2599,6 +2857,20 @@ $('addStudentForm').addEventListener('submit', async (e) => {
       baseShieldIndex: shIdx, baseline, checkpoint: null, archived: false,
       updatedAt: new Date().toISOString()
     });
+    if (isInv && (state.member?.isAdmin || state.member?.isManager) && state.warehouse) {
+      const nextGoldAdj = (Number(state.warehouse.cardAdjustments?.gold) || 0) - 3;
+      if (nextGoldAdj >= -100000 && nextGoldAdj <= 100000) {
+        try {
+          await setDoc(doc(db, 'warehouse', state.termId), {
+            cardAdjustments: { ...(state.warehouse.cardAdjustments || {}), gold: nextGoldAdj },
+            updatedAt: new Date().toISOString(),
+            updatedBy: state.emailKey
+          }, { merge: true });
+        } catch (wErr) {
+          handleFirestoreError(wErr, OperationType.UPDATE, `warehouse/${state.termId}`);
+        }
+      }
+    }
     $('addStudentDialog').close();
     showToast(isInv ? `تمت إضافة «${name}» (+3 ذهبي) ✓` : `تمت إضافة «${name}» ✓`);
   } catch (err) {
