@@ -150,6 +150,27 @@ const ui = {
 
 const $ = (id) => document.getElementById(id);
 
+const UI_SVG = {
+  shield: '<svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>',
+  check: '<svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>',
+  checkCircle: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M22 11.08V12a10 10 0 1 1-5.93-9.14"/><polyline points="22 4 12 14.01 9 11.01"/></svg>',
+  calendar: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>',
+  users: '<svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>',
+  barChart: '<svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 3v18h18"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/></svg>',
+  award: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>',
+  crown: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></svg>',
+  arrowLeft: '<svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
+  swap: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>'
+};
+
+const CARD_SVG = {
+  prayer: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3c2 2.2 4 4.2 4 7H8c0-2.8 2-4.8 4-7Z"/><path d="M5 21V11a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v10"/><path d="M10 21v-4a2 2 0 0 1 4 0v4"/><line x1="3" y1="21" x2="21" y2="21"/></svg>',
+  quran: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>',
+  knowledge: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.74V16a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1.26A7 7 0 0 0 12 2z"/></svg>',
+  excellence: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="5.5"/><path d="M8.5 13 7 22l5-3 5 3-1.5-9"/></svg>',
+  horsemanship: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><polyline points="12 8 12 16"/><polyline points="8.5 11.5 12 8 15.5 11.5"/></svg>'
+};
+
 const els = {
   loadingScreen: $('loadingScreen'),
   loadingSubText: $('loadingSubText'),
@@ -168,11 +189,14 @@ const els = {
   headerTitleText: $('headerTitleText'),
   syncDot: $('syncDot'),
   headerRightBtn: $('headerRightBtn'),
+  headerRightIcon: $('headerRightIcon'),
   headerRightLabel: $('headerRightLabel'),
   headerPendingDot: $('headerPendingDot'),
   offlineBanner: $('offlineBanner'),
   stickyControlBar: $('stickyControlBar'),
   openDatePickerBtn: $('openDatePickerBtn'),
+  datePickerLabel: $('datePickerLabel'),
+  scoringProgressFill: $('scoringProgressFill'),
   searchToggleBtn: $('searchToggleBtn'),
   searchTriggerText: $('searchTriggerText'),
   progressPill: $('progressPill'),
@@ -836,11 +860,13 @@ function renderActiveMode() {
   if (isTeacher) {
     els.headerTitleText.textContent = curH ? `حلقة ${curH.name}` : MOSQUE_NAME;
     els.headerRightLabel.textContent = fromMgr ? '→ لوحة المدير' : 'بيانات الحلقة';
+    if (els.headerRightIcon) els.headerRightIcon.classList.toggle('hidden', fromMgr);
     const eligCount = curH ? getStudentsForHalaqa(curH.id, false).filter(s => getStudentState(s).isEligibleForNextShield).length : 0;
     els.headerPendingDot.textContent = String(eligCount);
     els.headerPendingDot.classList.toggle('hidden', fromMgr || eligCount === 0);
     renderTeacherScoring();
   } else if (isHalaqa) {
+    if (els.headerRightIcon) els.headerRightIcon.classList.add('hidden');
     const titles = {
       hub: curH ? `بيانات ${curH.name}` : 'بيانات الحلقة',
       stats: 'الإحصائيات والتشارتات',
@@ -857,11 +883,13 @@ function renderActiveMode() {
     els.headerPendingDot.classList.add('hidden');
     renderHalaqaView();
   } else if (isAdmin) {
+    if (els.headerRightIcon) els.headerRightIcon.classList.add('hidden');
     els.headerTitleText.textContent = 'وضع الإداري — الطاولة';
     els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : 'خروج';
     els.headerPendingDot.classList.add('hidden');
     renderAdminView();
   } else if (isMgr) {
+    if (els.headerRightIcon) els.headerRightIcon.classList.add('hidden');
     els.headerTitleText.textContent = 'لوحة المدير';
     els.headerRightLabel.textContent = (state.member?.halaqaIds || []).length > 0 ? '→ رجوع لحلقتي' : 'خروج';
     els.headerPendingDot.classList.add('hidden');
@@ -884,7 +912,7 @@ els.headerRightBtn.addEventListener('click', () => {
   }
 });
 
-// ==================== TEACHER SCORING VIEW (v5 Locked UX) ====================
+// ==================== TEACHER SCORING VIEW (v7 Polished UX) ====================
 function renderTeacherScoring() {
   const hid = ui.activeHalaqaId;
   if (!hid) {
@@ -897,13 +925,16 @@ function renderTeacherScoring() {
   let doneCount = 0;
   ordered.forEach(s => { if (sess?.records?.[s.id]?.done) doneCount++; });
 
-  els.openDatePickerBtn.textContent = `📅 ${formatSaturdayLabel(ui.activeDate, dateCtx)} ▾`;
+  if (els.datePickerLabel) els.datePickerLabel.textContent = formatSaturdayLabel(ui.activeDate, dateCtx);
   els.progressPill.textContent = `تم ${doneCount} / ${totalStudents}`;
+  if (els.scoringProgressFill) {
+    els.scoringProgressFill.style.width = totalStudents ? `${Math.round((doneCount / totalStudents) * 100)}%` : '0%';
+  }
 
   const isSubmitted = sess?.status === 'submitted';
   const showReassure = ui.activeDate === dateCtx.latestValidSaturdayISO && !dateCtx.isTodaySaturday && isSubmitted;
   if (showReassure) {
-    els.reassureBanner.textContent = `📅 يفتح سبت ${shortDM(dateCtx.nextUpcomingSatISO)} تلقائياً صباح السبت`;
+    els.reassureBanner.innerHTML = `<span class="empty-done-inner">${UI_SVG.calendar}<span>يفتح سبت ${shortDM(dateCtx.nextUpcomingSatISO)} تلقائياً صباح السبت</span></span>`;
     els.reassureBanner.classList.remove('hidden');
   } else {
     els.reassureBanner.classList.add('hidden');
@@ -937,7 +968,7 @@ function renderTeacherScoring() {
     const total = getCoreTotal(rec);
     const badgeCls = rec.present && total >= 8 ? 'score-badge is-high tabular' : (rec.present ? 'score-badge is-present tabular' : 'score-badge tabular');
     const tags = [];
-    if (st.shieldName) tags.push(`<span class="shield-tag">🛡️ ${escapeHtml(st.shieldName)}</span>`);
+    if (st.shieldName) tags.push(`<span class="shield-tag">${UI_SVG.shield}<span>${escapeHtml(st.shieldName)}</span></span>`);
     if (st.isEligibleForNextShield && st.nextShield) tags.push(`<span class="extra-mini is-eligible">مؤهّل لدرع ${escapeHtml(st.nextShield.name)}</span>`);
     if (st.pendingTeacherSync) tags.push(`<span class="extra-mini is-sync">بانتظار مزامنة</span>`);
     if (rec.done && total > 0) {
@@ -960,7 +991,7 @@ function renderTeacherScoring() {
           </span>
         </button>
         ${rec.done
-          ? `<span class="btn-done-badge">✓ تم</span>`
+          ? `<span class="btn-done-badge">${UI_SVG.check}<span>تم</span></span>`
           : `<button type="button" class="btn-zero-present" data-quick-zero="${s.id}">حاضر (0)</button>`}
       </article>
     `;
@@ -968,7 +999,7 @@ function renderTeacherScoring() {
 
   els.unscoredList.innerHTML = unscored.length > 0
     ? unscored.map(cardHtml).join('')
-    : `<div class="empty-state ${q ? '' : 'all-done'}">${q ? 'لا يوجد طالب مطابق' : 'أحسنت! تم رصد جميع طلاب الحلقة ✅'}</div>`;
+    : `<div class="empty-state ${q ? '' : 'all-done'}">${q ? 'لا يوجد طالب مطابق' : `<span class="empty-done-inner">${UI_SVG.checkCircle}<span>أحسنت! تم رصد جميع طلاب الحلقة</span></span>`}</div>`;
   els.scoredList.innerHTML = scored.map(cardHtml).join('');
 }
 
@@ -1045,7 +1076,7 @@ els.openDatePickerBtn.addEventListener('click', () => {
     const sess = getSessionDoc(ui.activeHalaqaId, iso);
     const ws = computeWeekStats(hStudents, sess, false);
     const chip = sess?.status === 'submitted'
-      ? '<span class="week-status-chip is-sent">✅ أُرسلت</span>'
+      ? `<span class="week-status-chip is-sent">${UI_SVG.check} أُرسلت</span>`
       : (ws.doneCount > 0 ? '<span class="week-status-chip is-draft">لم تُرسل</span>' : '<span class="week-status-chip">فارغ</span>');
     return `
       <button type="button" class="week-log-btn ${iso === ui.activeDate ? 'is-selected' : ''}" data-pick-date="${iso}">
@@ -1107,10 +1138,10 @@ function renderStudentSheet() {
   const total = getCoreTotal(rec);
 
   $('studentSheetTitle').textContent = student.name;
-  const subParts = [st.shieldName ? `🛡️ ${st.shieldName}` : 'بدون درع'];
-  if (st.isEligibleForNextShield && st.nextShield) subParts.push(`مؤهّل لدرع ${st.nextShield.name}`);
-  else if (st.nextShield) subParts.push(`المطلوب: ${st.missingUnits} لـ ${st.nextShield.name}`);
-  $('studentSheetShield').textContent = subParts.join(' · ');
+  const subParts = [st.shieldName ? `${UI_SVG.shield}<span>${escapeHtml(st.shieldName)}</span>` : '<span>بدون درع</span>'];
+  if (st.isEligibleForNextShield && st.nextShield) subParts.push(`<span>مؤهّل لدرع ${escapeHtml(st.nextShield.name)}</span>`);
+  else if (st.nextShield) subParts.push(`<span>المطلوب: ${st.missingUnits} لـ ${escapeHtml(st.nextShield.name)}</span>`);
+  $('studentSheetShield').innerHTML = `<span class="sheet-shield-meta">${subParts.join('<span aria-hidden="true">·</span>')}</span>`;
 
   const eligBanner = $('sheetEligibleBanner');
   if (st.isEligibleForNextShield && st.nextShield) {
@@ -1122,7 +1153,9 @@ function renderStudentSheet() {
 
   $('sheetTotalPill').textContent = `${total} كرت`;
   const attBtn = $('sheetAttendanceBtn');
-  attBtn.textContent = rec.present ? 'حاضر ✓' : 'غائب';
+  attBtn.innerHTML = rec.present
+    ? `${UI_SVG.check}<span>حاضر</span>`
+    : '<span>غائب — المس للتحضير</span>';
   attBtn.classList.toggle('is-present', !!rec.present);
   $('sheetUndoBtn').classList.toggle('hidden', ui.sheetUndo.length === 0);
 
@@ -1144,15 +1177,19 @@ function renderStudentSheet() {
       controls = `<div class="seg-grid ${card.cap === 3 ? 'cols-4' : 'cols-3'}">${btns}</div>
         <button type="button" class="tap-plus-btn" data-card-step="${card.key}" data-step="1">+</button>`;
     }
-    return `<div class="card-row" style="--card-accent:${card.accent};--card-fill:${card.hex}">
-      <div class="card-row-label"><span>${card.icon}</span><span>${card.label}</span></div>
+    return `<div class="card-row ${val > 0 ? 'is-active' : ''}" style="--card-accent:${card.accent};--card-fill:${card.hex}">
+      <div class="card-row-label"><span class="card-icon-badge" aria-hidden="true">${CARD_SVG[card.key] || ''}</span><span>${card.label}</span></div>
       <div class="card-controls-wrap">${controls}</div>
     </div>`;
   }).join('');
 
   renderSheetExtras();
-  const next = findNextUnscored(student.id);
-  $('sheetNextBtn').textContent = next ? 'التالي ⬅' : 'إنهاء';
+  const ordered = getOrderedStudentsForHalaqa(ui.activeHalaqaId);
+  const sess = getSessionDoc(ui.activeHalaqaId, ui.activeDate);
+  const remCount = ordered.filter(s => s.id !== student.id && !sess?.records?.[s.id]?.done).length;
+  $('sheetNextBtn').innerHTML = remCount > 0
+    ? `<span>التالي (<span class="tabular">${remCount}</span>)</span>${UI_SVG.arrowLeft}`
+    : '<span>إنهاء</span>';
 }
 
 function renderSheetExtras() {
@@ -1185,7 +1222,7 @@ function renderSheetExtras() {
   $('swapFromPills').innerHTML = fromTypes.map(t => `<button type="button" class="swap-pill ${sd.from === t ? 'is-from-active' : ''}" data-sf="${t}">${t}</button>`).join('');
   $('swapToPills').innerHTML = toTypes.map(t => `<button type="button" class="swap-pill ${sd.to === t ? 'is-to-active' : ''}" data-st="${t}">${t}</button>`).join('');
   const isGold = sd.from === 'الذهبي';
-  $('swapRuleBanner').textContent = isGold ? '🌟 كل 1 ذهبي ⟵ 1 من أي كرت' : 'قاعدة التبديل: كل 3 كروت ⟵ 1 كرت';
+  $('swapRuleBanner').textContent = isGold ? 'كل 1 ذهبي ⟵ 1 من أي كرت' : 'قاعدة التبديل: كل 3 كروت ⟵ 1 كرت';
   $('swapMultGrid').innerHTML = [1, 2, 3].map(m => `<button type="button" class="swap-mult-btn tabular ${sd.mult === m ? 'is-active' : ''}" data-sm="${m}">${isGold ? m : m * 3} ⟵ ${m}</button>`).join('');
   $('swapsRecordedList').innerHTML = swList.map((sw, i) => `<div class="swap-item"><span class="tabular">${sw.give} ${escapeHtml(sw.from)} ⟵ ${sw.take} ${escapeHtml(sw.to)}</span><button type="button" class="btn-del-swap" data-del-sw="${i}">✕</button></div>`).join('');
 }
@@ -1306,7 +1343,7 @@ $('sheetNextBtn').addEventListener('click', async () => {
   await commitSheetDraft();
   const next = findNextUnscored(curId);
   if (next) openStudentSheet(next.id);
-  else { $('studentSheet').close(); showToast('تم المرور على جميع الطلاب ✅'); }
+  else { $('studentSheet').close(); showToast('تم المرور على جميع الطلاب ✓'); }
 });
 
 // ==================== SUBMIT SESSION DIALOG ====================
@@ -1327,14 +1364,14 @@ function openSubmitDialog() {
     <div class="kpi-box ${ws.redSum ? 'is-red' : ''}"><div class="kpi-label">تنبيهات حمراء</div><div class="kpi-value tabular">${ws.redSum}</div></div>`;
 
   const ex = [];
-  if (ws.dalilSum > 0) ex.push(`🤝 دليل الخير: ${ws.dalilSum}`);
-  if (ws.goldSum > 0) ex.push(`🌟 ذهبي: ${ws.goldSum}`);
+  if (ws.dalilSum > 0) ex.push(`دليل الخير: ${ws.dalilSum}`);
+  if (ws.goldSum > 0) ex.push(`ذهبي: ${ws.goldSum}`);
   $('reviewExtrasLine').textContent = ex.join(' • ');
   $('reviewExtrasLine').classList.toggle('hidden', ex.length === 0);
 
   $('absentListHeading').textContent = `الطلاب الغائبون (${ws.absentStudents.length})`;
   $('absentListContainer').innerHTML = ws.absentStudents.length === 0
-    ? '<div class="empty-state all-done">جميع الطلاب حاضرون ✅</div>'
+    ? `<div class="empty-state all-done"><span class="empty-done-inner">${UI_SVG.checkCircle}<span>جميع الطلاب حاضرون</span></span></div>`
     : ws.absentStudents.map(s => `<div class="ledger-row"><span class="roster-name">${escapeHtml(s.name)}</span><button type="button" class="btn-zero-present" data-rescue="${s.id}">حاضر (0)</button></div>`).join('');
 
   $('submitDialog').showModal();
@@ -1363,7 +1400,7 @@ $('confirmSubmitBtn').addEventListener('click', async () => {
       updatedByEmail: state.emailKey
     }, { merge: true });
     $('submitDialog').close();
-    showToast('تم إرسال الكروت للإدارة ✅');
+    showToast('تم إرسال الكروت للإدارة ✓');
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `sessions/${docId}`);
     showToast('تعذر الإرسال', true);
@@ -1403,7 +1440,7 @@ function renderHalaqaHub() {
   const hist = computeHalaqaHistory(hStudentsAll, hSessions, dateCtx);
   const elig = hStudents.filter(s => getStudentState(s).isEligibleForNextShield).length;
 
-  els.hubSnapshot.innerHTML = `<span class="tabular">👥 ${hStudents.length} طالباً</span> · <span class="tabular">📊 المتوسط: ${hist.overallAvg.toFixed(1)}</span> · <span class="tabular">${elig > 0 ? `${elig} مؤهّل لدرع` : '✅ لا توجد دروع معلّقة'}</span>`;
+  els.hubSnapshot.innerHTML = `<span class="snap-item tabular">${UI_SVG.users}<span>${hStudents.length} طالباً</span></span><span class="snap-sep" aria-hidden="true">·</span><span class="snap-item tabular">${UI_SVG.barChart}<span>المتوسط: ${hist.overallAvg.toFixed(1)}</span></span><span class="snap-sep" aria-hidden="true">·</span><span class="snap-item tabular ${elig > 0 ? 'is-amber' : 'is-emerald'}">${elig > 0 ? `${UI_SVG.shield}<span>${elig} مؤهّل لدرع</span>` : `${UI_SVG.checkCircle}<span>لا دروع معلّقة</span>`}</span>`;
   els.hubRosterSub.textContent = `${hStudents.length} طالباً · ترتيب، تعديل وإضافة`;
   els.hubWeeksSub.textContent = `${hSessions.length} أسبوع مسجّل`;
   els.hubShieldsBadge.textContent = String(elig);
@@ -1420,8 +1457,8 @@ function renderHalaqaHub() {
     els.hubHalaqaSelect.innerHTML = accessible.map(h => `<option value="${h.id}" ${h.id === hid ? 'selected' : ''}>حلقة ${escapeHtml(h.name)}</option>`).join('');
   }
   const roleBtns = [];
-  if (state.member?.isAdmin) roleBtns.push(`<button type="button" class="btn-role-admin" data-go-mode="admin">🔄 وضع الإداري</button>`);
-  if (state.member?.isManager) roleBtns.push(`<button type="button" class="btn-role-manager" data-go-mode="manager">👑 لوحة المدير</button>`);
+  if (state.member?.isAdmin) roleBtns.push(`<button type="button" class="btn-role-admin" data-go-mode="admin">${UI_SVG.swap}<span>وضع الإداري</span></button>`);
+  if (state.member?.isManager) roleBtns.push(`<button type="button" class="btn-role-manager" data-go-mode="manager">${UI_SVG.crown}<span>لوحة المدير</span></button>`);
   els.hubRoleButtons.innerHTML = roleBtns.join('');
 }
 
@@ -1470,16 +1507,16 @@ function renderHalaqaStats() {
     const stepW = plotW / series.length, barW = Math.min(34, Math.max(18, stepW * 0.56));
     const bars = series.map((d, i) => {
       const bh = Math.max(4, (d.avg / maxV) * plotH), x = padL + i * stepW + (stepW - barW) / 2, y = padT + plotH - bh;
-      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="5" fill="#065F46" opacity="${d.iso === ui.activeDate ? '1' : '0.8'}" /><text x="${(x + barW / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#0f172a">${d.avg.toFixed(1)}</text><text x="${(x + barW / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" font-size="12" fill="#475569">${d.label}</text>`;
+      return `<rect x="${x.toFixed(1)}" y="${y.toFixed(1)}" width="${barW.toFixed(1)}" height="${bh.toFixed(1)}" rx="6" fill="#065F46" opacity="${d.iso === ui.activeDate ? '1' : '0.78'}" /><text x="${(x + barW / 2).toFixed(1)}" y="${(y - 5).toFixed(1)}" text-anchor="middle" font-size="12" font-weight="700" fill="#111D18">${d.avg.toFixed(1)}</text><text x="${(x + barW / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle" font-size="12" fill="#52635C">${d.label}</text>`;
     }).join('');
-    els.weeklyAvgChartWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block"><rect x="${padL}" y="${yOf(5.8).toFixed(1)}" width="${plotW}" height="${Math.max(2, yOf(4.5) - yOf(5.8)).toFixed(1)}" fill="#10b981" fill-opacity="0.2" /><line x1="${padL}" y1="${yOf(avg).toFixed(1)}" x2="${W - padR}" y2="${yOf(avg).toFixed(1)}" stroke="#b45309" stroke-width="1.5" stroke-dasharray="4 3" /><text x="${padL - 4}" y="${(yOf(avg) + 4).toFixed(1)}" text-anchor="end" font-size="12" font-weight="700" fill="#b45309">${avg.toFixed(1)}</text>${bars}</svg>`;
+    els.weeklyAvgChartWrap.innerHTML = `<svg viewBox="0 0 ${W} ${H}" style="width:100%;height:auto;display:block"><rect x="${padL}" y="${yOf(5.8).toFixed(1)}" width="${plotW}" height="${Math.max(2, yOf(4.5) - yOf(5.8)).toFixed(1)}" fill="#065F46" fill-opacity="0.12" /><line x1="${padL}" y1="${yOf(avg).toFixed(1)}" x2="${W - padR}" y2="${yOf(avg).toFixed(1)}" stroke="#A16207" stroke-width="1.5" stroke-dasharray="4 3" /><text x="${padL - 4}" y="${(yOf(avg) + 4).toFixed(1)}" text-anchor="end" font-size="12" font-weight="700" fill="#A16207">${avg.toFixed(1)}</text>${bars}</svg>`;
   }
 
   // 6-shield distribution
   const buckets = new Map([[0, []], [1, []], [2, []], [3, []], [4, []], [5, []], [6, []]]);
   hStudents.forEach(s => buckets.get(getStudentState(s).shieldIndex).push(s.name));
   const total = hStudents.length;
-  els.shieldDistList.innerHTML = [{ idx: 0, name: 'بدون درع', color: '#64748b' }, ...SHIELD_DEFS].map(lv => {
+  els.shieldDistList.innerHTML = [{ idx: 0, name: 'بدون درع', color: '#52635C' }, ...SHIELD_DEFS].map(lv => {
     const names = (buckets.get(lv.idx) || []).sort((a, b) => a.localeCompare(b, 'ar'));
     const cnt = names.length, pct = total ? Math.round((cnt / total) * 100) : 0;
     return `<details class="shield-dist-item"><summary><div class="rank-row-top"><span class="rank-name">${lv.idx ? `${lv.idx}. ` : ''}${lv.name}</span><span class="rank-val tabular" style="color:${lv.color}">${cnt} (${pct}%)</span></div><div class="bar-track"><div class="bar-fill" style="width:${cnt ? Math.max(6, pct) : 0}%;--bar-color:${lv.color}"></div></div></summary><div class="shield-dist-names">${cnt ? escapeHtml(names.join('، ')) : 'لا يوجد طلاب حالياً.'}</div></details>`;
@@ -1488,12 +1525,12 @@ function renderHalaqaStats() {
   // Overall top & فارس الشهر
   const overallTop = computeDenseTiedGroups(hStudents.map(s => ({ name: s.name, score: getStudentState(s).rankTotal })), 1)[0];
   els.overallTopBox.innerHTML = overallTop
-    ? `<div class="champion-box-label">الأعلى في المجمل الكلي ${overallTop.isTied ? '(مكرر)' : ''}</div><div class="champion-names">🥇 ${escapeHtml(overallTop.names.join('، '))}</div><div class="champion-meta tabular">${overallTop.score} كرت تراكمي</div>`
+    ? `<div class="champion-box-label">الأعلى في المجمل الكلي ${overallTop.isTied ? '(مكرر)' : ''}</div><div class="champion-names is-icon-title"><span class="champ-icon is-emerald">${UI_SVG.award}</span><span>${escapeHtml(overallTop.names.join('، '))}</span></div><div class="champion-meta tabular">${overallTop.score} كرت تراكمي</div>`
     : `<div class="champion-box-label">الأعلى في المجمل الكلي</div><div class="champion-names">—</div>`;
 
   const cmTop = hist.currentMonth.top5[0];
   els.currentMonthChampBox.innerHTML = cmTop
-    ? `<div class="champion-box-label">فارس شهر ${formatMonthLabel(dateCtx.currentMonthKey, true)} ${cmTop.isTied ? '(مكرر)' : ''}</div><div class="champion-names">🏆 ${escapeHtml(cmTop.names.join('، '))}</div><div class="champion-meta tabular">${cmTop.score} كرت (شاملاً دليل الخير ×7)</div>`
+    ? `<div class="champion-box-label">فارس شهر ${formatMonthLabel(dateCtx.currentMonthKey, true)} ${cmTop.isTied ? '(مكرر)' : ''}</div><div class="champion-names is-icon-title"><span class="champ-icon is-gold">${UI_SVG.crown}</span><span>${escapeHtml(cmTop.names.join('، '))}</span></div><div class="champion-meta tabular">${cmTop.score} كرت (شاملاً دليل الخير ×7)</div>`
     : `<div class="champion-box-label">فارس شهر ${formatMonthLabel(dateCtx.currentMonthKey, true)}</div><div class="champion-names">لم تُسجّل جلسات بعد</div>`;
 
   els.pastMonthsWrap.classList.toggle('hidden', hist.pastMonthKeys.length === 0);
@@ -1533,11 +1570,10 @@ function renderLeaderboard(hist) {
   }).sort((a, b) => b.val - a.val || a.name.localeCompare(b.name, 'ar'));
 
   const maxV = Math.max(1, rows[0]?.val || 1);
-  const medals = ['🥇', '🥈', '🥉'];
   els.leaderboardList.innerHTML = rows.map((r, i) => `
     <div class="rank-row">
       <div class="rank-row-top">
-        <div class="rank-name-wrap"><span class="rank-pos tabular">${i < 3 && r.val > 0 ? medals[i] : i + 1}</span><span class="rank-name">${escapeHtml(r.name)}${r.shield ? ` <span class="shield-tag">🛡️ ${escapeHtml(r.shield)}</span>` : ''}</span></div>
+        <div class="rank-name-wrap">${i < 3 && r.val > 0 ? `<span class="rank-medal is-${i + 1} tabular">${i + 1}</span>` : `<span class="rank-pos tabular">${i + 1}</span>`}<span class="rank-name">${escapeHtml(r.name)}${r.shield ? ` <span class="shield-tag">${UI_SVG.shield}<span>${escapeHtml(r.shield)}</span></span>` : ''}</span></div>
         <span class="rank-val tabular">${r.label}</span>
       </div>
       <div class="bar-track"><div class="bar-fill" style="width:${r.val > 0 ? Math.max(6, Math.round((r.val / maxV) * 100)) : 0}%"></div></div>
@@ -1575,7 +1611,7 @@ function renderHalaqaRoster() {
           ${showArrows ? `<div class="reorder-btns"><button type="button" class="btn-move-order" data-mv-dir="up" data-mv-id="${s.id}" ${idx === 0 ? 'disabled' : ''}>▲</button><button type="button" class="btn-move-order" data-mv-dir="down" data-mv-id="${s.id}" ${idx === filtered.length - 1 ? 'disabled' : ''}>▼</button></div>` : ''}
           <button type="button" class="roster-btn" data-edit-sid="${s.id}">
             <span class="roster-info">
-              <span class="roster-name-line"><span class="roster-name">${escapeHtml(s.name)}</span><span class="shield-tag">${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}</span></span>
+              <span class="roster-name-line"><span class="roster-name">${escapeHtml(s.name)}</span><span class="shield-tag">${st.shieldName ? `${UI_SVG.shield}<span>${escapeHtml(st.shieldName)}</span>` : 'بدون درع'}</span></span>
               <span class="roster-balance-line"><span class="tabular">معه: ${st.pocketCore}</span><span class="tabular" style="color:var(--primary)">· ${req}</span>${st.isEligibleForNextShield ? '<span class="extra-mini is-eligible">مؤهّل لدرع</span>' : ''}${st.pool.gold > 0 ? `<span class="extra-mini is-gold tabular">ذهبي ${st.pool.gold}</span>` : ''}</span>
             </span>
             <span class="edit-chip">تعديل</span>
@@ -1652,11 +1688,11 @@ function renderHalaqaShields() {
   els.shieldProgressList.innerHTML = items.map(({ s, st }) => `
     <div class="shield-prog-item">
       <div class="rank-row-top">
-        <span class="rank-name">${escapeHtml(s.name)} <span class="shield-tag">${st.shieldName ? `🛡️ ${escapeHtml(st.shieldName)}` : 'بدون درع'}</span></span>
-        <span class="rank-val tabular" style="font-size:12px">${!st.nextShield ? '👑 القمة!' : (st.isEligibleForNextShield ? 'مؤهّل الآن' : `المطلوب: ${st.missingUnits} لـ ${st.nextShield.name}`)}</span>
+        <span class="rank-name">${escapeHtml(s.name)} <span class="shield-tag">${st.shieldName ? `${UI_SVG.shield}<span>${escapeHtml(st.shieldName)}</span>` : 'بدون درع'}</span></span>
+        <span class="rank-val tabular" style="font-size:12px">${!st.nextShield ? `<span class="is-icon-title is-gold-ink">${UI_SVG.crown}<span>القمة</span></span>` : (st.isEligibleForNextShield ? 'مؤهّل الآن' : `المطلوب: ${st.missingUnits} لـ ${st.nextShield.name}`)}</span>
       </div>
-      <div class="bar-track"><div class="bar-fill" style="width:${st.nextShield ? st.progressPct : 100}%;--bar-color:${st.isEligibleForNextShield ? '#d97706' : '#065F46'}"></div></div>
-      ${st.canUpgradeViaManualSwap ? `<p class="panel-meta" style="color:#b45309;font-weight:700">يمكن الترقية لـ ${escapeHtml(st.nextShield.name)} بمقايضة 3 ⟵ 1 يدوياً</p>` : ''}
+      <div class="bar-track"><div class="bar-fill" style="width:${st.nextShield ? st.progressPct : 100}%;--bar-color:${st.isEligibleForNextShield ? 'var(--c-gold)' : 'var(--primary)'}"></div></div>
+      ${st.canUpgradeViaManualSwap ? `<p class="panel-meta is-amber-note">يمكن الترقية لـ ${escapeHtml(st.nextShield.name)} بمقايضة 3 ⟵ 1 يدوياً</p>` : ''}
     </div>`).join('');
 }
 els.eligibleShieldsList.addEventListener('click', (e) => {
@@ -1669,7 +1705,7 @@ function renderHalaqaWeeks() {
   els.pastWeeksList.innerHTML = getPastWeeksList().map(iso => {
     const sess = getSessionDoc(ui.activeHalaqaId, iso);
     const ws = computeWeekStats(hStudents, sess, false);
-    const chip = sess?.status === 'submitted' ? '<span class="week-status-chip is-sent">✅ أُرسلت</span>' : (ws.doneCount ? '<span class="week-status-chip is-draft">لم تُرسل</span>' : '<span class="week-status-chip">فارغ</span>');
+    const chip = sess?.status === 'submitted' ? `<span class="week-status-chip is-sent">${UI_SVG.check} أُرسلت</span>` : (ws.doneCount ? '<span class="week-status-chip is-draft">لم تُرسل</span>' : '<span class="week-status-chip">فارغ</span>');
     return `<button type="button" class="week-log-btn" data-open-week="${iso}"><span class="week-log-info"><span class="week-log-date tabular">${formatSaturdayLabel(iso, dateCtx)}</span><span class="week-log-sub tabular">تم ${ws.doneCount} / ${hStudents.length} · متوسط ${ws.avgCore.toFixed(1)}</span></span>${chip}</button>`;
   }).join('');
 }

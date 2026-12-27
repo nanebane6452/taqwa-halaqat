@@ -49,14 +49,16 @@ body {
 #app {
   --bg: #F6F7F5;
   --surface: #FFFFFF;
-  --surface-2: #F0F3F0;
+  --surface-2: #EFF3F0;
   --ink: #111D18;
   --muted: #52635C;
-  --line: rgba(17, 29, 24, 0.10);
+  --line: rgba(17, 29, 24, 0.09);
   --line-strong: rgba(17, 29, 24, 0.16);
   --soft: #E5EAE7;
-  --shadow-sm: 0 1px 3px rgba(17, 29, 24, 0.04), 0 2px 8px rgba(17, 29, 24, 0.03);
-  --shadow-md: 0 8px 24px rgba(17, 29, 24, 0.08);
+  --shadow-xs: 0 1px 2px rgba(17, 29, 24, 0.04);
+  --shadow-sm: 0 1px 2px rgba(17, 29, 24, 0.04), 0 4px 12px rgba(17, 29, 24, 0.04);
+  --shadow-md: 0 4px 12px rgba(17, 29, 24, 0.06), 0 14px 32px rgba(17, 29, 24, 0.09);
+  --focus-ring: 0 0 0 3px rgba(6, 95, 70, 0.22);
   --primary: #065F46;
   --primary-dark: #044E39;
   --primary-grad: linear-gradient(135deg, #065F46 0%, #047857 100%);
@@ -73,6 +75,7 @@ body {
   --c-excellence: #1D4ED8;
   --c-horsemanship: #6D28D9;
   --c-gold: #CA8A04;
+  --c-gold-ink: #A16207;
   --c-dalil: #0F766E;
   --c-red: #DC2626;
   min-height: 100dvh;
@@ -94,6 +97,11 @@ button {
   border: 0;
   background: transparent;
   color: inherit;
+}
+
+button:focus-visible, input:focus-visible, select:focus-visible, summary:focus-visible {
+  outline: 2px solid var(--primary);
+  outline-offset: 2px;
 }
 
 .hidden {
@@ -120,18 +128,20 @@ button {
   flex-direction: column;
   align-items: center;
   justify-content: center;
-  padding: 24px 18px;
-  background: linear-gradient(180deg, #065F46 0%, #064e3b 42%, #f1f5f9 42%);
+  padding: 28px 18px;
+  background:
+    radial-gradient(120% 55% at 50% 0%, rgba(6, 95, 70, 0.16) 0%, rgba(6, 95, 70, 0.05) 48%, transparent 74%),
+    #F6F7F5;
 }
 
 .gate-card {
   width: 100%;
-  max-width: 390px;
+  max-width: 392px;
   background: var(--surface);
   border-radius: 24px;
-  padding: 28px 20px 24px;
-  box-shadow: 0 18px 40px rgba(15, 23, 42, 0.16);
-  border: 1px solid rgba(255, 255, 255, 0.6);
+  padding: 30px 22px 24px;
+  box-shadow: var(--shadow-md);
+  border: 1px solid var(--line);
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -144,37 +154,52 @@ button {
   height: 72px;
   border-radius: 20px;
   display: block;
-  box-shadow: 0 6px 18px rgba(6, 95, 70, 0.28);
+  box-shadow: 0 8px 22px rgba(6, 95, 70, 0.22);
 }
 
 .gate-title {
   margin: 0;
   font-size: 22px;
-  font-weight: 800;
+  font-weight: 700;
   color: var(--ink);
+  line-height: 1.35;
 }
 
 .gate-sub {
   margin: 0;
   font-size: 14px;
-  font-weight: 600;
+  font-weight: 500;
   color: var(--muted);
-  line-height: 1.6;
+  line-height: 1.65;
 }
 
 .btn-google-signin {
   width: 100%;
   min-height: 52px;
   border-radius: 14px;
-  background: var(--primary);
+  background: var(--primary-grad);
   color: #ffffff;
-  font-size: 16px;
-  font-weight: 800;
+  font-size: 15px;
+  font-weight: 700;
   display: flex;
   align-items: center;
   justify-content: center;
   gap: 10px;
-  box-shadow: 0 6px 16px rgba(6, 95, 70, 0.24);
+  box-shadow: 0 6px 18px rgba(6, 95, 70, 0.22);
+  transition: transform 110ms ease, box-shadow 140ms ease;
+}
+
+.btn-google-signin:active {
+  transform: scale(0.985);
+}
+
+.google-g-icon {
+  width: 22px;
+  height: 22px;
+  padding: 3px;
+  border-radius: 999px;
+  background: #ffffff;
+  flex-shrink: 0;
 }
 
 .btn-google-signin:disabled {
@@ -2425,4 +2450,513 @@ dialog.sheet-dialog[open] {
 dialog.center-dialog[open] {
   animation: dialogPop 150ms cubic-bezier(0.22, 1, 0.36, 1);
 }
+
+/* ==================== v7 Teacher Experience & Visual Identity ==================== */
+.ui-svg-sm {
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+
+.ui-svg-xs {
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+}
+
+.is-icon-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.is-danger-link {
+  color: var(--c-prayer);
+  border-color: rgba(159, 18, 57, 0.24);
+}
+
+.is-amber-title {
+  color: var(--c-gold-ink);
+}
+
+.is-gold-ink {
+  color: var(--c-gold-ink);
+}
+
+.is-emerald-msg {
+  color: var(--primary);
+  font-weight: 700;
+  text-align: center;
+}
+
+.is-danger-msg {
+  color: var(--c-prayer);
+  font-weight: 700;
+  text-align: center;
+}
+
+.is-amber-note {
+  color: var(--c-gold-ink);
+  font-weight: 700;
+}
+
+.empty-done-inner {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+
+/* Dialog backdrop & toast harmonized to dark emerald ink */
+dialog::backdrop {
+  background: rgba(17, 29, 24, 0.50);
+  backdrop-filter: blur(2px);
+  -webkit-backdrop-filter: blur(2px);
+}
+
+.toast {
+  background: #14231D;
+  box-shadow: 0 12px 30px rgba(17, 29, 24, 0.28);
+}
+
+.toast.is-error {
+  background: #9F1239;
+}
+
+/* Sticky Control Bar + 3px Progress Track */
+.sticky-control-bar {
+  background: rgba(255, 255, 255, 0.94);
+  backdrop-filter: blur(10px);
+  -webkit-backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+  box-shadow: 0 2px 10px rgba(17, 29, 24, 0.04);
+}
+
+.date-picker-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  border-radius: 11px;
+  background: rgba(6, 95, 70, 0.08);
+  border: 1px solid rgba(6, 95, 70, 0.22);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+.search-trigger-btn {
+  border-radius: 11px;
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-weight: 600;
+}
+
+.progress-pill {
+  border-radius: 11px;
+  background: var(--surface-2);
+  color: var(--ink);
+  font-weight: 700;
+}
+
+.scoring-progress-track {
+  height: 3px;
+  width: 100%;
+  background: rgba(6, 95, 70, 0.10);
+  overflow: hidden;
+}
+
+.scoring-progress-fill {
+  height: 100%;
+  width: 0%;
+  background: linear-gradient(90deg, #065F46 0%, #10B981 100%);
+  transition: width 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Teacher Student Cards */
+.student-card {
+  padding: 10px 12px;
+  border-radius: 16px;
+  border: 1px solid rgba(17, 29, 24, 0.07);
+  box-shadow: var(--shadow-sm);
+  min-height: 66px;
+}
+
+.student-card.is-done {
+  background: rgba(6, 95, 70, 0.04);
+  border-color: rgba(6, 95, 70, 0.18);
+  box-shadow: none;
+}
+
+.score-badge {
+  width: 42px;
+  height: 42px;
+  border-radius: 13px;
+  background: var(--surface-2);
+  color: var(--muted);
+  font-weight: 700;
+}
+
+.score-badge.is-present {
+  background: rgba(6, 95, 70, 0.12);
+  color: var(--primary);
+}
+
+.score-badge.is-high {
+  background: var(--primary-grad);
+  color: #ffffff;
+  box-shadow: 0 4px 10px rgba(6, 95, 70, 0.24);
+}
+
+.shield-tag {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.extra-mini.is-gold {
+  background: rgba(202, 138, 4, 0.14);
+  color: var(--c-gold-ink);
+}
+
+.extra-mini.is-eligible {
+  background: rgba(202, 138, 4, 0.16);
+  color: var(--c-gold-ink);
+  border: 1px solid rgba(202, 138, 4, 0.34);
+}
+
+.btn-zero-present {
+  background: var(--surface-2);
+  border: 1px solid transparent;
+  color: var(--muted);
+  font-weight: 700;
+  border-radius: 10px;
+}
+
+.btn-done-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  border-radius: 10px;
+  background: rgba(6, 95, 70, 0.11);
+  color: var(--primary);
+  font-weight: 700;
+}
+
+/* Glassmorphic Teacher Bottom Footer */
+.list-footer {
+  background: rgba(255, 255, 255, 0.92);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  box-shadow: 0 -6px 20px rgba(17, 29, 24, 0.05);
+}
+
+.btn-submit-main {
+  background: var(--primary-grad);
+  box-shadow: 0 4px 14px rgba(6, 95, 70, 0.22);
+  font-weight: 700;
+}
+
+.sent-calm-text {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.btn-summary-chip.is-wa {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  background: var(--primary-grad);
+  border-color: transparent;
+}
+
+/* Focus Card Sheet (Teacher Scoring Modal) */
+.sheet-shield-meta {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 5px;
+}
+
+.btn-attendance {
+  min-height: 42px;
+  border-radius: 12px;
+  border: 1px solid var(--line-strong);
+  background: var(--surface-2);
+  color: var(--muted);
+  font-size: 14px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease;
+}
+
+.btn-attendance.is-present {
+  background: rgba(6, 95, 70, 0.11);
+  border-color: rgba(6, 95, 70, 0.45);
+  color: var(--primary);
+}
+
+.btn-sheet-undo {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  background: var(--surface-2);
+  border: 1px solid var(--line);
+}
+
+.card-row {
+  padding: 8px 10px;
+  border-radius: 14px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-inline-start: 1px solid var(--line);
+  transition: background-color 150ms ease, border-color 150ms ease;
+}
+
+.card-row.is-active {
+  background: color-mix(in oklab, var(--card-fill, #065F46) 6.5%, #ffffff);
+  border-color: color-mix(in oklab, var(--card-fill, #065F46) 26%, transparent);
+}
+
+.card-row-label {
+  width: 88px;
+  gap: 7px;
+  font-size: 14px;
+  font-weight: 700;
+}
+
+.card-icon-badge {
+  width: 30px;
+  height: 30px;
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--card-fill, #065F46) 11%, #ffffff);
+  color: var(--card-fill, #065F46);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.card-icon-badge svg {
+  width: 17px;
+  height: 17px;
+}
+
+.tap-num-btn {
+  min-height: 44px;
+  border-radius: 11px;
+  border: 1px solid var(--line);
+  background: var(--surface-2);
+  font-weight: 700;
+  transition: transform 100ms ease, background-color 140ms ease, box-shadow 140ms ease;
+}
+
+.tap-num-btn:active {
+  transform: scale(0.94);
+}
+
+.tap-num-btn.is-selected {
+  background: var(--card-fill, #065F46);
+  border-color: var(--card-fill, #065F46);
+  color: #ffffff;
+  box-shadow: 0 3px 10px color-mix(in oklab, var(--card-fill, #065F46) 32%, transparent);
+}
+
+.tap-num-btn.is-selected-zero {
+  background: var(--surface);
+  border-color: var(--line-strong);
+  color: var(--muted);
+}
+
+.btn-sheet-done {
+  background: var(--primary-grad);
+  box-shadow: 0 4px 12px rgba(6, 95, 70, 0.22);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-weight: 700;
+}
+
+.btn-sheet-next {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  background: var(--surface-2);
+  border: 1px solid var(--line-strong);
+  font-weight: 700;
+}
+
+.extra-row {
+  background: var(--surface);
+  border: 1px solid rgba(17, 29, 24, 0.06);
+  border-radius: 12px;
+}
+
+.extra-row-lead {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-width: 0;
+  flex: 1;
+}
+
+.extra-icon-badge {
+  width: 32px;
+  height: 32px;
+  border-radius: 10px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.extra-icon-badge svg {
+  width: 17px;
+  height: 17px;
+}
+
+.extra-icon-badge.is-gold {
+  background: rgba(202, 138, 4, 0.14);
+  color: var(--c-gold-ink);
+}
+
+.extra-icon-badge.is-dalil {
+  background: rgba(15, 118, 110, 0.12);
+  color: var(--c-dalil);
+}
+
+.extra-icon-badge.is-red {
+  background: rgba(159, 18, 57, 0.11);
+  color: var(--c-prayer);
+}
+
+.swap-pill.is-from-active {
+  background: var(--primary);
+  border-color: var(--primary);
+  color: #ffffff;
+}
+
+/* Hub Snapshot & De-boxed Teacher Lists */
+.snap-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.snap-item.is-emerald { color: var(--primary); }
+.snap-item.is-amber { color: var(--c-gold-ink); }
+.snap-sep { color: var(--line-strong); }
+
+.btn-wa-entry, .btn-primary-flex {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+}
+
+.panel-card {
+  border: 1px solid rgba(17, 29, 24, 0.07);
+}
+
+.rank-row, .shield-prog-item, .roster-btn, .week-log-btn {
+  background: var(--surface-2);
+  border: 1px solid rgba(17, 29, 24, 0.05);
+}
+
+.week-log-btn.is-selected {
+  border-color: rgba(6, 95, 70, 0.4);
+  background: rgba(6, 95, 70, 0.07);
+}
+
+.champ-icon {
+  width: 28px;
+  height: 28px;
+  border-radius: 9px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.champ-icon.is-emerald {
+  background: rgba(6, 95, 70, 0.14);
+  color: var(--primary);
+}
+
+.champ-icon.is-gold {
+  background: rgba(202, 138, 4, 0.18);
+  color: var(--c-gold-ink);
+}
+
+.rank-medal {
+  width: 26px;
+  height: 26px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+
+.rank-medal.is-1 {
+  background: #FEF3C7;
+  color: #A16207;
+  border: 1px solid rgba(202, 138, 4, 0.35);
+}
+
+.rank-medal.is-2 {
+  background: #E5EAE7;
+  color: #364740;
+  border: 1px solid rgba(54, 71, 64, 0.18);
+}
+
+.rank-medal.is-3 {
+  background: #FFEDD5;
+  color: #9A3412;
+  border: 1px solid rgba(154, 52, 18, 0.22);
+}
+
+.avg-status-pill.is-high {
+  color: var(--c-gold-ink);
+}
+
+.avg-status-pill.is-low {
+  color: var(--c-prayer);
+}
+
+@media (max-width: 370px) {
+  .card-row-label {
+    width: 78px;
+    gap: 5px;
+    font-size: 13px;
+  }
+  .card-icon-badge {
+    width: 26px;
+    height: 26px;
+    border-radius: 8px;
+  }
+  .card-icon-badge svg {
+    width: 15px;
+    height: 15px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 

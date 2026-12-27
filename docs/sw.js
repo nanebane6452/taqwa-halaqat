@@ -1,4 +1,4 @@
-const CACHE_NAME = 'taqwa-halaqat-v6';
+const CACHE_NAME = 'taqwa-halaqat-v7';
 const APP_SHELL = [
   './',
   './index.html',
