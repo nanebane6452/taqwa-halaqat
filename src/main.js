@@ -612,7 +612,9 @@ if (isAndroid && isSamsungOrWebView && els.openInChromeLink) {
 
 let bootstrapRunning = false;
 let authResetUi = () => {
-  els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
+  const gLbl = els.googleSignInBtn.querySelector('#googleSignInLabel');
+  if (gLbl) gLbl.textContent = 'تسجيل الدخول بحساب جوجل';
+  else els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
   els.googleSignInBtn.disabled = false;
   els.googleRedirectBtn.textContent = 'دخول مباشر (بديل لجوالات سامسونج وآيفون)';
   els.googleRedirectBtn.disabled = false;
@@ -705,7 +707,10 @@ async function handleSignedInUser(user) {
     const code = err?.code || 'unknown';
     const msg = String(err?.message || '').slice(0, 140);
     showAuthError(`تعذر الاتصال ببيانات المسجد. [${stage} | ${code}] ${msg}`, true);
-    els.googleSignInBtn.textContent = `إعادة المحاولة (${user.email || ''})`;
+    const gLbl = els.googleSignInBtn.querySelector('#googleSignInLabel');
+    const retryTxt = `إعادة المحاولة (${user.email || ''})`;
+    if (gLbl) gLbl.textContent = retryTxt;
+    else els.googleSignInBtn.textContent = retryTxt;
     els.googleSignInBtn.disabled = false;
     els.googleRedirectBtn.disabled = false;
     els.authSwitchBtn.classList.remove('hidden');
@@ -763,7 +768,9 @@ els.googleSignInBtn.addEventListener('click', async () => {
   }
   els.googleSignInBtn.disabled = true;
   els.googleRedirectBtn.disabled = true;
-  els.googleSignInBtn.textContent = 'جارٍ فتح حساب جوجل...';
+  const gLbl = els.googleSignInBtn.querySelector('#googleSignInLabel');
+  if (gLbl) gLbl.textContent = 'جارٍ فتح حساب جوجل...';
+  else els.googleSignInBtn.textContent = 'جارٍ فتح حساب جوجل...';
 
   let settled = false;
   let watchdogTimer = null;
@@ -774,7 +781,9 @@ els.googleSignInBtn.addEventListener('click', async () => {
         if (!settled && !auth.currentUser) {
           els.googleSignInBtn.disabled = false;
           els.googleRedirectBtn.disabled = false;
-          els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
+          const _gLbl = els.googleSignInBtn.querySelector('#googleSignInLabel');
+if (_gLbl) _gLbl.textContent = 'تسجيل الدخول بحساب جوجل';
+else els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
           showAuthError('لم يستجب المتصفح للنافذة المنبثقة. اضغط «دخول مباشر» أو افتح التطبيق في Google Chrome.', true);
         }
       }, 3500);
@@ -798,7 +807,9 @@ els.googleSignInBtn.addEventListener('click', async () => {
     if (!auth.currentUser) {
       els.googleSignInBtn.disabled = false;
       els.googleRedirectBtn.disabled = false;
-      els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
+      const _gLbl = els.googleSignInBtn.querySelector('#googleSignInLabel');
+if (_gLbl) _gLbl.textContent = 'تسجيل الدخول بحساب جوجل';
+else els.googleSignInBtn.textContent = 'تسجيل الدخول بحساب جوجل';
     }
   }
 });
