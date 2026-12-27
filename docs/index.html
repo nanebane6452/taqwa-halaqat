@@ -186,6 +186,17 @@
             </button>
           </div>
 
+          <button type="button" id="hubHifzTile" class="hub-hifz-card hidden" data-hub-nav="hifz">
+            <span class="hub-tile-icon is-emerald" aria-hidden="true">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M2 3h6a4 4 0 0 1 4 4v14a3 3 0 0 0-3-3H2z"/><path d="M22 3h-6a4 4 0 0 0-4 4v14a3 3 0 0 1 3-3h7z"/></svg>
+            </span>
+            <div class="hub-hifz-info">
+              <div class="hub-tile-title">متابعة الحفظ</div>
+              <div id="hubHifzSub" class="hub-tile-sub">تسجيل الحفظ الجديد يدوياً</div>
+            </div>
+            <span id="hubHifzBadge" class="count-chip tabular">0 / 0</span>
+          </button>
+
           <button id="hubOpenParentsReportBtn" type="button" class="btn-wa-entry">
             <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
             <span>تقارير واتساب للأهالي</span>
@@ -194,6 +205,16 @@
             <svg class="ui-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg>
             <span>جرد ومطابقة سريعة للحلقة</span>
           </button>
+
+          <div class="panel-card hifz-optin-card">
+            <label class="hifz-toggle-row" for="hubHifzToggle">
+              <div class="hifz-toggle-copy">
+                <div class="hifz-toggle-title">ميزة إضافية: متابعة الحفظ</div>
+                <div class="hifz-toggle-sub">تظهر في هذا الجهاز فقط — مفصولة تماماً عن الكروت</div>
+              </div>
+              <input id="hubHifzToggle" type="checkbox" class="toggle-switch" role="switch" />
+            </label>
+          </div>
 
           <div class="panel-card" style="padding:10px 12px;gap:8px">
             <p id="hubAccountEmail" class="panel-meta" style="text-align:center;direction:ltr"></p>
@@ -315,6 +336,27 @@
             </div>
             <div id="pastWeeksList" class="week-log-list"></div>
           </section>
+        </div>
+
+        <!-- Sub: Hifz Tracking (Opt-in per device, completely isolated from cards) -->
+        <div id="halaqaHifzSection" class="hidden" style="display:flex;flex-direction:column;gap:12px">
+          <section class="panel-card">
+            <div class="hifz-bar-row">
+              <button id="hifzDatePickerBtn" type="button" class="date-picker-trigger tabular" aria-haspopup="dialog">
+                <svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+                <span id="hifzDateLabel">سبت</span>
+                <svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="6 9 12 15 18 9"/></svg>
+              </button>
+              <span id="hifzProgressPill" class="progress-pill tabular">سُجّل 0 / 0</span>
+            </div>
+            <input id="hifzSearchInput" type="search" class="filter-input" placeholder="ابحث عن اسم الطالب..." autocomplete="off" />
+            <div class="seg-toggle cols-3">
+              <button type="button" id="hifzFilterAllBtn" class="seg-toggle-btn" data-hifz-filter="all" aria-pressed="true">الكل</button>
+              <button type="button" id="hifzFilterPendingBtn" class="seg-toggle-btn" data-hifz-filter="pending" aria-pressed="false">لم يُسجّل</button>
+              <button type="button" id="hifzFilterRepeatBtn" class="seg-toggle-btn" data-hifz-filter="repeat" aria-pressed="false">عليه إعادة</button>
+            </div>
+          </section>
+          <div id="hifzStudentsList" class="hifz-list"></div>
         </div>
       </main>
 
@@ -978,6 +1020,56 @@
       </div>
       <div class="dialog-footer">
         <button id="bulkInvSaveBtn" type="button" class="btn-primary-flex" style="width:100%">حفظ الجرد الفعلي للمخزون ✓</button>
+      </div>
+    </dialog>
+
+    <!-- Manual Hifz Tracking Dialog (Opt-in Teacher Side Feature) -->
+    <dialog id="hifzDialog" class="sheet-dialog" aria-labelledby="hifzDialogTitle">
+      <div class="sheet-drag-zone"><div class="sheet-handle"></div></div>
+      <div class="dialog-header">
+        <div class="dialog-title-wrap">
+          <h1 id="hifzDialogTitle" class="dialog-title">اسم الطالب</h1>
+          <p id="hifzDialogSub" class="dialog-subtitle"></p>
+        </div>
+        <button id="hifzDialogCloseBtn" type="button" class="btn-close-x" aria-label="إغلاق">✕</button>
+      </div>
+      <div class="dialog-body">
+        <div id="hifzPrevBox" class="hifz-prev-box hidden"></div>
+        <div class="form-field">
+          <label for="hifzTextInput" class="form-label">الحفظ الجديد لهذا الأسبوع</label>
+          <textarea id="hifzTextInput" class="textarea-input" rows="2" maxlength="240" placeholder="اكتب بطريقتك (مثال: أول نصف صفحة من النازعات، أو النبأ إلى آية 20)..." autocomplete="off"></textarea>
+        </div>
+        <div class="form-field">
+          <span class="form-label">التقييم</span>
+          <div class="hifz-grade-grid">
+            <button type="button" id="hifzGradeGoodBtn" class="hifz-grade-btn is-good" data-hifz-grade="good" aria-pressed="true">
+              <svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+              <span>جيد</span>
+            </button>
+            <button type="button" id="hifzGradeRepeatBtn" class="hifz-grade-btn is-repeat" data-hifz-grade="repeat" aria-pressed="false">
+              <svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>
+              <span>إعادة</span>
+            </button>
+          </div>
+        </div>
+        <p id="hifzErrorText" class="inline-error" role="alert"></p>
+        <details id="hifzHistoryDetails" class="accordion-item hidden">
+          <summary>
+            <span>سجل الأسابيع السابقة</span>
+            <span id="hifzHistoryCount" class="summary-badge tabular">0</span>
+          </summary>
+          <div class="details-body">
+            <div id="hifzHistoryList" class="hifz-history-list"></div>
+          </div>
+        </details>
+      </div>
+      <div class="dialog-footer">
+        <button id="hifzClearBtn" type="button" class="btn-hifz-clear hidden">مسح</button>
+        <button id="hifzSaveBtn" type="button" class="btn-sheet-done">
+          <svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>
+          <span>حفظ</span>
+        </button>
+        <button id="hifzSaveNextBtn" type="button" class="btn-sheet-next">التالي</button>
       </div>
     </dialog>
 

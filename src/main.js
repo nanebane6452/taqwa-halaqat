@@ -95,6 +95,14 @@ function savePrefs() {
   try { localStorage.setItem(PREFS_KEY, JSON.stringify(ui.reportPrefs)); } catch {}
 }
 
+const HIFZ_PREF_KEY = 'taqwa_hifz_enabled_v1';
+function loadHifzEnabled() {
+  try { return localStorage.getItem(HIFZ_PREF_KEY) === '1'; } catch { return false; }
+}
+function saveHifzEnabled(on) {
+  try { localStorage.setItem(HIFZ_PREF_KEY, on ? '1' : '0'); } catch {}
+}
+
 // App State
 const state = {
   user: null,
@@ -114,7 +122,7 @@ const state = {
 const ui = {
   mode: 'teacher',          // 'teacher' | 'halaqa' | 'admin' | 'manager'
   returnMode: null,         // 'manager' when manager inspects a halaqa
-  halaqaSection: 'hub',     // 'hub' | 'stats' | 'roster' | 'shields' | 'weeks'
+  halaqaSection: 'hub',     // 'hub' | 'stats' | 'roster' | 'shields' | 'weeks' | 'hifz'
   adminTab: 'eligible',     // 'eligible' | 'swap' | 'inv'
   adminEligFilterHalaqa: 'all',
   adminEligFilterShield: 'all',
@@ -134,6 +142,13 @@ const ui = {
   rankMode: 'all',
   selectedReportMonth: dateCtx.currentMonthKey,
   reportPrefs: loadPrefs(),
+  hifzEnabled: loadHifzEnabled(),
+  hifzDate: dateCtx.latestValidSaturdayISO,
+  hifzSearch: '',
+  hifzFilter: 'all',
+  hifzStudentId: null,
+  hifzDraftGrade: 'good',
+  datePickerTarget: 'scoring',
   sheetStudentId: null,
   sheetDraft: null,
   sheetUndo: [],
@@ -160,7 +175,8 @@ const UI_SVG = {
   award: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="8" r="6"/><path d="M15.477 12.89 17 22l-5-3-5 3 1.523-9.11"/></svg>',
   crown: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 4 3 12h14l3-12-6 7-4-7-4 7-6-7zm3 16h14"/></svg>',
   arrowLeft: '<svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="19" y1="12" x2="5" y2="12"/><polyline points="12 19 5 12 12 5"/></svg>',
-  swap: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>'
+  swap: '<svg class="ui-svg-sm" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></svg>',
+  rotateCcw: '<svg class="ui-svg-xs" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 7v6h6"/><path d="M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13"/></svg>'
 };
 
 const CARD_SVG = {
@@ -222,10 +238,23 @@ const els = {
   hubShieldsBadge: $('hubShieldsBadge'),
   hubShieldsSub: $('hubShieldsSub'),
   hubWeeksSub: $('hubWeeksSub'),
+  hubHifzTile: $('hubHifzTile'),
+  hubHifzSub: $('hubHifzSub'),
+  hubHifzBadge: $('hubHifzBadge'),
+  hubHifzToggle: $('hubHifzToggle'),
   hubOpenParentsReportBtn: $('hubOpenParentsReportBtn'),
   hubOpenBulkAuditBtn: $('hubOpenBulkAuditBtn'),
   hubAccountEmail: $('hubAccountEmail'),
   hubSignOutBtn: $('hubSignOutBtn'),
+  halaqaHifzSection: $('halaqaHifzSection'),
+  hifzDatePickerBtn: $('hifzDatePickerBtn'),
+  hifzDateLabel: $('hifzDateLabel'),
+  hifzProgressPill: $('hifzProgressPill'),
+  hifzSearchInput: $('hifzSearchInput'),
+  hifzFilterAllBtn: $('hifzFilterAllBtn'),
+  hifzFilterPendingBtn: $('hifzFilterPendingBtn'),
+  hifzFilterRepeatBtn: $('hifzFilterRepeatBtn'),
+  hifzStudentsList: $('hifzStudentsList'),
   halaqaStatsSection: $('halaqaStatsSection'),
   avgStatusPill: $('avgStatusPill'),
   avgKpiGrid: $('avgKpiGrid'),
@@ -883,7 +912,8 @@ function renderActiveMode() {
       stats: 'الإحصائيات والتشارتات',
       roster: curH ? `طلاب ${curH.name}` : 'بيانات وأرصدة الطلاب',
       shields: 'الدروع والتسليم',
-      weeks: 'سجل الأسابيع السابقة'
+      weeks: 'سجل الأسابيع السابقة',
+      hifz: 'متابعة الحفظ'
     };
     els.headerTitleText.textContent = titles[ui.halaqaSection] || titles.hub;
     if (fromMgr && (ui.halaqaSection === 'hub' || ui.halaqaSection === 'roster')) {
@@ -1018,6 +1048,10 @@ function renderTeacherScoring() {
 async function saveStudentRecord(halaqaId, weekIso, studentId, rec) {
   const docId = `${halaqaId}__${weekIso}`;
   const existing = getSessionDoc(halaqaId, weekIso);
+  const existingRec = existing?.records?.[studentId];
+  const finalRec = ('hifz' in rec)
+    ? rec
+    : (existingRec?.hifz ? { ...rec, hifz: existingRec.hifz } : rec);
   const nowIso = new Date().toISOString();
   const payload = {
     termId: state.termId,
@@ -1027,14 +1061,16 @@ async function saveStudentRecord(halaqaId, weekIso, studentId, rec) {
     updatedAt: nowIso,
     updatedBy: state.member?.displayName || state.user?.email || '',
     updatedByEmail: state.emailKey,
-    records: { [studentId]: rec }
+    records: { [studentId]: finalRec }
   };
   if (existing?.submittedAt) payload.submittedAt = existing.submittedAt;
   try {
     await setDoc(doc(db, 'sessions', docId), payload, { merge: true });
+    return true;
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `sessions/${docId}`);
     showToast('تعذر حفظ السجل — تحقق من الصلاحيات', true);
+    return false;
   }
 }
 
@@ -1067,7 +1103,7 @@ els.searchClearBtn.addEventListener('click', () => {
   renderTeacherScoring();
 });
 
-// Date Picker Dialog
+// Date Picker Dialog (shared by Scoring and optional Hifz tracker)
 function getPastWeeksList() {
   const set = new Set();
   for (let i = 0; i < 8; i++) set.add(toLocalISO(addDays(dateCtx.latestValidSatDate, -i * 7)));
@@ -1077,20 +1113,39 @@ function getPastWeeksList() {
   return Array.from(set).sort((a, b) => b.localeCompare(a));
 }
 
-els.openDatePickerBtn.addEventListener('click', () => {
+function openDatePicker(target = 'scoring') {
+  ui.datePickerTarget = target;
   const dlg = $('datePickerDialog');
-  $('datePickerSubtitle').textContent = dateCtx.isTodaySaturday
-    ? 'اليوم هو السبت — اختر الأسبوع المطلوب'
-    : `يفتح سبت ${shortDM(dateCtx.nextUpcomingSatISO)} تلقائياً صباح السبت`;
+  const isHifz = target === 'hifz';
+  const currentIso = isHifz ? ui.hifzDate : ui.activeDate;
+  $('datePickerSubtitle').textContent = isHifz
+    ? 'اختر أسبوع السبت لتسجيل أو تعديل الحفظ'
+    : (dateCtx.isTodaySaturday
+        ? 'اليوم هو السبت — اختر الأسبوع المطلوب'
+        : `يفتح سبت ${shortDM(dateCtx.nextUpcomingSatISO)} تلقائياً صباح السبت`);
   const hStudents = getStudentsForHalaqa(ui.activeHalaqaId, false);
   $('datePickerList').innerHTML = getPastWeeksList().map(iso => {
     const sess = getSessionDoc(ui.activeHalaqaId, iso);
+    if (isHifz) {
+      const hifzCount = hStudents.filter(s => getValidHifz(sess?.records?.[s.id])).length;
+      const chip = hifzCount > 0
+        ? `<span class="week-status-chip is-sent tabular">${hifzCount} سجل</span>`
+        : '<span class="week-status-chip">فارغ</span>';
+      return `
+        <button type="button" class="week-log-btn ${iso === currentIso ? 'is-selected' : ''}" data-pick-date="${iso}">
+          <span class="week-log-info">
+            <span class="week-log-date tabular">${formatSaturdayLabel(iso, dateCtx)}</span>
+            <span class="week-log-sub tabular">سُجّل حفظ ${hifzCount} / ${hStudents.length}</span>
+          </span>
+          ${chip}
+        </button>`;
+    }
     const ws = computeWeekStats(hStudents, sess, false);
     const chip = sess?.status === 'submitted'
       ? `<span class="week-status-chip is-sent">${UI_SVG.check} أُرسلت</span>`
       : (ws.doneCount > 0 ? '<span class="week-status-chip is-draft">لم تُرسل</span>' : '<span class="week-status-chip">فارغ</span>');
     return `
-      <button type="button" class="week-log-btn ${iso === ui.activeDate ? 'is-selected' : ''}" data-pick-date="${iso}">
+      <button type="button" class="week-log-btn ${iso === currentIso ? 'is-selected' : ''}" data-pick-date="${iso}">
         <span class="week-log-info">
           <span class="week-log-date tabular">${formatSaturdayLabel(iso, dateCtx)}</span>
           <span class="week-log-sub tabular">تم ${ws.doneCount} / ${hStudents.length} · متوسط ${ws.avgCore.toFixed(1)}</span>
@@ -1102,14 +1157,26 @@ els.openDatePickerBtn.addEventListener('click', () => {
   $('olderDateInput').max = dateCtx.latestValidSaturdayISO;
   $('olderDateError').textContent = '';
   dlg.showModal();
-});
+}
+
+function applyPickedDate(iso) {
+  if (ui.datePickerTarget === 'hifz') {
+    ui.hifzDate = iso;
+    $('datePickerDialog').close();
+    renderHalaqaHifz();
+  } else {
+    ui.activeDate = iso;
+    $('datePickerDialog').close();
+    renderTeacherScoring();
+  }
+}
+
+els.openDatePickerBtn.addEventListener('click', () => openDatePicker('scoring'));
 $('datePickerCloseBtn').addEventListener('click', () => $('datePickerDialog').close());
 $('datePickerList').addEventListener('click', (e) => {
   const btn = e.target.closest('[data-pick-date]');
   if (!btn) return;
-  ui.activeDate = btn.dataset.pickDate;
-  $('datePickerDialog').close();
-  renderTeacherScoring();
+  applyPickedDate(btn.dataset.pickDate);
 });
 $('openOlderDateBtn').addEventListener('click', () => {
   const val = $('olderDateInput').value;
@@ -1117,9 +1184,7 @@ $('openOlderDateBtn').addEventListener('click', () => {
     $('olderDateError').textContent = `اختر تاريخاً لا يتجاوز سبت ${shortDM(dateCtx.latestValidSaturdayISO)}.`;
     return;
   }
-  ui.activeDate = val;
-  $('datePickerDialog').close();
-  renderTeacherScoring();
+  applyPickedDate(val);
 });
 
 // ==================== FOCUS CARD SHEET ====================
@@ -1262,6 +1327,7 @@ async function commitSheetDraft() {
   const student = state.students.find(s => s.id === ui.sheetStudentId);
   if (!student) return;
   const rec = { ...ui.sheetDraft, done: hasActivity(ui.sheetDraft) };
+  delete rec.hifz;
   await saveStudentRecord(student.halaqaId, ui.activeDate, student.id, rec);
 }
 
@@ -1435,12 +1501,14 @@ function renderHalaqaView() {
   els.halaqaRosterSection.classList.toggle('hidden', sec !== 'roster');
   els.halaqaShieldsSection.classList.toggle('hidden', sec !== 'shields');
   els.halaqaWeeksSection.classList.toggle('hidden', sec !== 'weeks');
+  els.halaqaHifzSection.classList.toggle('hidden', sec !== 'hifz');
 
   if (sec === 'hub') renderHalaqaHub();
   else if (sec === 'stats') renderHalaqaStats();
   else if (sec === 'roster') renderHalaqaRoster();
   else if (sec === 'shields') renderHalaqaShields();
   else if (sec === 'weeks') renderHalaqaWeeks();
+  else if (sec === 'hifz') renderHalaqaHifz();
 }
 
 function renderHalaqaHub() {
@@ -1459,6 +1527,17 @@ function renderHalaqaHub() {
   els.hubShieldsTile.classList.toggle('is-alert', elig > 0);
   els.hubShieldsSub.textContent = elig > 0 ? `${elig} بانتظار تأكيد التسليم` : 'متابعة تقدم الدروع';
 
+  if (els.hubHifzToggle) els.hubHifzToggle.checked = !!ui.hifzEnabled;
+  if (els.hubHifzTile) {
+    els.hubHifzTile.classList.toggle('hidden', !ui.hifzEnabled);
+    if (ui.hifzEnabled) {
+      const hSess = getSessionDoc(hid, ui.hifzDate);
+      const logged = hStudents.filter(s => getValidHifz(hSess?.records?.[s.id])).length;
+      els.hubHifzBadge.textContent = `${logged} / ${hStudents.length}`;
+      els.hubHifzSub.textContent = `${formatSaturdayLabel(ui.hifzDate, dateCtx)} · تسجيل يدوي`;
+    }
+  }
+
   // Role switchers strictly inside Settings!
   const accessible = getAccessibleHalaqas();
   const showRoleCard = state.member?.isAdmin || state.member?.isManager || accessible.length > 1;
@@ -1472,6 +1551,13 @@ function renderHalaqaHub() {
   if (state.member?.isManager) roleBtns.push(`<button type="button" class="btn-role-manager" data-go-mode="manager">${UI_SVG.crown}<span>لوحة المدير</span></button>`);
   els.hubRoleButtons.innerHTML = roleBtns.join('');
 }
+
+els.hubHifzToggle.addEventListener('change', (e) => {
+  ui.hifzEnabled = !!e.target.checked;
+  saveHifzEnabled(ui.hifzEnabled);
+  renderHalaqaHub();
+  showToast(ui.hifzEnabled ? 'تم تفعيل «متابعة الحفظ» على هذا الجهاز ✓' : 'تم إخفاء «متابعة الحفظ»');
+});
 
 els.hubHalaqaSelect.addEventListener('change', (e) => {
   ui.activeHalaqaId = e.target.value;
@@ -1725,6 +1811,274 @@ els.pastWeeksList.addEventListener('click', (e) => {
   if (!b) return;
   ui.activeDate = b.dataset.openWeek;
   setMode('teacher');
+});
+
+// ==================== OPTIONAL MANUAL HIFZ TRACKER (Device Opt-in, Isolated from Cards) ====================
+function getValidHifz(rec) {
+  const h = rec?.hifz;
+  if (!h || typeof h.text !== 'string') return null;
+  const text = h.text.trim();
+  if (!text) return null;
+  return {
+    text,
+    grade: h.grade === 'repeat' ? 'repeat' : 'good',
+    updatedAt: h.updatedAt || ''
+  };
+}
+
+function getStudentHifzHistory(halaqaId, studentId) {
+  const out = [];
+  getSessionsForHalaqa(halaqaId).forEach(sess => {
+    const hifz = getValidHifz(sess?.records?.[studentId]);
+    if (hifz) out.push({ weekIso: sess.weekIso, hifz });
+  });
+  return out.sort((a, b) => b.weekIso.localeCompare(a.weekIso));
+}
+
+function getPrevHifzBefore(halaqaId, studentId, weekIso) {
+  const hist = getStudentHifzHistory(halaqaId, studentId);
+  return hist.find(item => item.weekIso < weekIso) || null;
+}
+
+async function saveStudentHifz(halaqaId, weekIso, studentId, hifzVal) {
+  const existing = getSessionDoc(halaqaId, weekIso);
+  const existingRec = existing?.records?.[studentId];
+  const nextRec = {
+    ...emptyRecord(),
+    ...(existingRec || {}),
+    hifz: hifzVal
+  };
+  return saveStudentRecord(halaqaId, weekIso, studentId, nextRec);
+}
+
+function renderHalaqaHifz() {
+  const hid = ui.activeHalaqaId;
+  if (els.hifzDateLabel) els.hifzDateLabel.textContent = formatSaturdayLabel(ui.hifzDate, dateCtx);
+  els.hifzFilterAllBtn.setAttribute('aria-pressed', String(ui.hifzFilter === 'all'));
+  els.hifzFilterPendingBtn.setAttribute('aria-pressed', String(ui.hifzFilter === 'pending'));
+  els.hifzFilterRepeatBtn.setAttribute('aria-pressed', String(ui.hifzFilter === 'repeat'));
+
+  if (!hid) {
+    els.hifzProgressPill.textContent = 'سُجّل 0 / 0';
+    els.hifzStudentsList.innerHTML = '<div class="empty-state">لا توجد حلقة معيّنة لك بعد.</div>';
+    return;
+  }
+
+  const ordered = getOrderedStudentsForHalaqa(hid);
+  const sess = getSessionDoc(hid, ui.hifzDate);
+  let loggedCount = 0;
+  ordered.forEach(s => { if (getValidHifz(sess?.records?.[s.id])) loggedCount++; });
+  els.hifzProgressPill.textContent = `سُجّل ${loggedCount} / ${ordered.length}`;
+
+  const q = normalizeArabic(ui.hifzSearch);
+  const rows = ordered.map(s => {
+    const curHifz = getValidHifz(sess?.records?.[s.id]);
+    const prevHifz = getPrevHifzBefore(hid, s.id, ui.hifzDate);
+    return { s, curHifz, prevHifz };
+  }).filter(({ s, curHifz, prevHifz }) => {
+    if (q && !normalizeArabic(s.name).includes(q)) return false;
+    if (ui.hifzFilter === 'pending') return !curHifz;
+    if (ui.hifzFilter === 'repeat') {
+      return curHifz ? curHifz.grade === 'repeat' : prevHifz?.hifz?.grade === 'repeat';
+    }
+    return true;
+  });
+
+  if (rows.length === 0) {
+    const emptyMsg = q
+      ? 'لا يوجد طالب مطابق للبحث'
+      : (ui.hifzFilter === 'pending'
+          ? 'تم تسجيل حفظ جميع طلاب الحلقة لهذا الأسبوع'
+          : (ui.hifzFilter === 'repeat' ? 'لا يوجد طلاب عليهم إعادة' : 'لا يوجد طلاب في هذه الحلقة بعد'));
+    els.hifzStudentsList.innerHTML = `<div class="empty-state ${!q && ui.hifzFilter === 'pending' && ordered.length > 0 ? 'all-done' : ''}">${emptyMsg}</div>`;
+    return;
+  }
+
+  els.hifzStudentsList.innerHTML = rows.map(({ s, curHifz, prevHifz }) => {
+    let badgeHtml = '';
+    if (curHifz) {
+      badgeHtml = curHifz.grade === 'repeat'
+        ? `<span class="hifz-badge is-repeat">${UI_SVG.rotateCcw}<span>إعادة</span></span>`
+        : `<span class="hifz-badge is-good">${UI_SVG.check}<span>جيد</span></span>`;
+    } else if (prevHifz?.hifz?.grade === 'repeat') {
+      badgeHtml = `<span class="hifz-badge is-repeat">${UI_SVG.rotateCcw}<span>إعادة سابقة</span></span>`;
+    } else {
+      badgeHtml = '<span class="hifz-badge is-pending">تسجيل</span>';
+    }
+
+    const cardCls = curHifz
+      ? (curHifz.grade === 'repeat' ? 'hifz-card is-repeat-card' : 'hifz-card is-logged')
+      : 'hifz-card';
+
+    const curLine = curHifz
+      ? `<div class="hifz-cur-text">${escapeHtml(curHifz.text)}</div>`
+      : '';
+    const prevLine = prevHifz
+      ? `<div class="hifz-prev-line">آخر حفظ (${formatSaturdayLabel(prevHifz.weekIso, dateCtx)}): ${escapeHtml(prevHifz.hifz.text)}${prevHifz.hifz.grade === 'repeat' ? ' · إعادة' : ''}</div>`
+      : '';
+    const emptyLine = !curHifz && !prevHifz
+      ? '<div class="hifz-empty-line">لا يوجد حفظ مسجّل بعد — المس للتسجيل</div>'
+      : '';
+
+    return `<button type="button" class="${cardCls}" data-open-hifz="${s.id}">
+      <div class="hifz-card-top">
+        <span class="student-name">${escapeHtml(s.name)}</span>
+        ${badgeHtml}
+      </div>
+      ${curLine}
+      ${prevLine}
+      ${emptyLine}
+    </button>`;
+  }).join('');
+}
+
+function updateHifzGradeUI() {
+  $('hifzGradeGoodBtn').setAttribute('aria-pressed', String(ui.hifzDraftGrade === 'good'));
+  $('hifzGradeRepeatBtn').setAttribute('aria-pressed', String(ui.hifzDraftGrade === 'repeat'));
+}
+
+function findNextUnloggedHifz(currentId) {
+  const ordered = getOrderedStudentsForHalaqa(ui.activeHalaqaId);
+  const sess = getSessionDoc(ui.activeHalaqaId, ui.hifzDate);
+  const start = ordered.findIndex(s => s.id === currentId);
+  for (let i = 1; i < ordered.length; i++) {
+    const cand = ordered[(start + i) % ordered.length];
+    if (!getValidHifz(sess?.records?.[cand.id])) return cand;
+  }
+  return null;
+}
+
+function openHifzDialog(sid) {
+  const student = state.students.find(s => s.id === sid);
+  if (!student) return;
+  const hid = student.halaqaId;
+  const sess = getSessionDoc(hid, ui.hifzDate);
+  const curHifz = getValidHifz(sess?.records?.[sid]);
+  const prevHifz = getPrevHifzBefore(hid, sid, ui.hifzDate);
+  const hist = getStudentHifzHistory(hid, sid);
+
+  ui.hifzStudentId = sid;
+  ui.hifzDraftGrade = curHifz?.grade || 'good';
+
+  $('hifzDialogTitle').textContent = student.name;
+  $('hifzDialogSub').textContent = formatArabicDate(ui.hifzDate);
+  $('hifzErrorText').textContent = '';
+
+  const prevBox = $('hifzPrevBox');
+  if (prevHifz) {
+    prevBox.innerHTML = `<div class="hifz-prev-box-lbl">آخر حفظ سابق · ${formatSaturdayLabel(prevHifz.weekIso, dateCtx)}${prevHifz.hifz.grade === 'repeat' ? ' (إعادة)' : ''}</div><div class="hifz-prev-box-text">${escapeHtml(prevHifz.hifz.text)}</div>`;
+    prevBox.classList.remove('hidden');
+  } else {
+    prevBox.classList.add('hidden');
+  }
+
+  $('hifzTextInput').value = curHifz?.text || '';
+  updateHifzGradeUI();
+  $('hifzClearBtn').classList.toggle('hidden', !curHifz);
+
+  const histDetails = $('hifzHistoryDetails');
+  const histList = $('hifzHistoryList');
+  $('hifzHistoryCount').textContent = String(hist.length);
+  histDetails.open = false;
+  histDetails.classList.toggle('hidden', hist.length === 0);
+  histList.innerHTML = hist.map(item => `
+    <button type="button" class="hifz-history-row ${item.weekIso === ui.hifzDate ? 'is-current' : ''}" data-hifz-jump-week="${item.weekIso}">
+      <div class="hifz-card-top">
+        <span class="week-log-date tabular">${formatSaturdayLabel(item.weekIso, dateCtx)}</span>
+        <span class="hifz-badge ${item.hifz.grade === 'repeat' ? 'is-repeat' : 'is-good'}">${item.hifz.grade === 'repeat' ? 'إعادة' : 'جيد'}</span>
+      </div>
+      <div class="hifz-history-text">${escapeHtml(item.hifz.text)}</div>
+    </button>`).join('');
+
+  const ordered = getOrderedStudentsForHalaqa(ui.activeHalaqaId);
+  const remCount = ordered.filter(s => s.id !== sid && !getValidHifz(sess?.records?.[s.id])).length;
+  $('hifzSaveNextBtn').innerHTML = remCount > 0
+    ? `<span>التالي (<span class="tabular">${remCount}</span>)</span>${UI_SVG.arrowLeft}`
+    : '<span>إنهاء</span>';
+
+  const dlg = $('hifzDialog');
+  if (!dlg.open) dlg.showModal();
+  setTimeout(() => { try { $('hifzTextInput').focus(); } catch {} }, 60);
+}
+
+els.hifzDatePickerBtn.addEventListener('click', () => openDatePicker('hifz'));
+els.hifzSearchInput.addEventListener('input', (e) => {
+  ui.hifzSearch = e.target.value;
+  renderHalaqaHifz();
+});
+[els.hifzFilterAllBtn, els.hifzFilterPendingBtn, els.hifzFilterRepeatBtn].forEach(btn => {
+  btn.addEventListener('click', () => {
+    ui.hifzFilter = btn.dataset.hifzFilter || 'all';
+    renderHalaqaHifz();
+  });
+});
+els.hifzStudentsList.addEventListener('click', (e) => {
+  const card = e.target.closest('[data-open-hifz]');
+  if (card) openHifzDialog(card.dataset.openHifz);
+});
+$('hifzDialogCloseBtn').addEventListener('click', () => $('hifzDialog').close());
+$('hifzGradeGoodBtn').addEventListener('click', () => { ui.hifzDraftGrade = 'good'; updateHifzGradeUI(); });
+$('hifzGradeRepeatBtn').addEventListener('click', () => { ui.hifzDraftGrade = 'repeat'; updateHifzGradeUI(); });
+$('hifzTextInput').addEventListener('input', () => { $('hifzErrorText').textContent = ''; });
+
+$('hifzSaveBtn').addEventListener('click', async () => {
+  const sid = ui.hifzStudentId;
+  const student = state.students.find(s => s.id === sid);
+  if (!student) return;
+  const text = $('hifzTextInput').value.trim();
+  if (!text) {
+    $('hifzErrorText').textContent = 'اكتب مقدار الحفظ أولاً.';
+    $('hifzTextInput').focus();
+    return;
+  }
+  const ok = await saveStudentHifz(student.halaqaId, ui.hifzDate, sid, {
+    text,
+    grade: ui.hifzDraftGrade === 'repeat' ? 'repeat' : 'good',
+    updatedAt: new Date().toISOString()
+  });
+  if (ok) {
+    $('hifzDialog').close();
+    showToast('تم حفظ سجل الحفظ ✓');
+  }
+});
+
+$('hifzSaveNextBtn').addEventListener('click', async () => {
+  const sid = ui.hifzStudentId;
+  const student = state.students.find(s => s.id === sid);
+  if (!student) return;
+  const text = $('hifzTextInput').value.trim();
+  if (text) {
+    await saveStudentHifz(student.halaqaId, ui.hifzDate, sid, {
+      text,
+      grade: ui.hifzDraftGrade === 'repeat' ? 'repeat' : 'good',
+      updatedAt: new Date().toISOString()
+    });
+  }
+  const next = findNextUnloggedHifz(sid);
+  if (next) openHifzDialog(next.id);
+  else {
+    $('hifzDialog').close();
+    showToast('تم المرور على جميع الطلاب ✓');
+  }
+});
+
+$('hifzClearBtn').addEventListener('click', async () => {
+  const sid = ui.hifzStudentId;
+  const student = state.students.find(s => s.id === sid);
+  if (!student) return;
+  const ok = await saveStudentHifz(student.halaqaId, ui.hifzDate, sid, null);
+  if (ok) {
+    $('hifzDialog').close();
+    showToast('تم مسح سجل الحفظ لهذا الأسبوع');
+  }
+});
+
+$('hifzHistoryList').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-hifz-jump-week]');
+  if (!btn || !ui.hifzStudentId) return;
+  ui.hifzDate = btn.dataset.hifzJumpWeek;
+  renderHalaqaHifz();
+  openHifzDialog(ui.hifzStudentId);
 });
 
 // ==================== SHIELD HANDOVER LEDGER (Non-Blocking!) ====================
